@@ -1271,7 +1271,18 @@ public sealed class AppHost : IUserInteraction, IRunHost, IAsyncDisposable
             ["question"] = question,
             ["options"] = new JsonArray((options ?? Array.Empty<string>()).Select(o => (JsonNode)o).ToArray())
         }, st);
-        if (human) card["human"] = true;
+        if (human)
+        {
+            card["human"] = true;
+            // Etap 4.3: the same description (service, account, what is needed, computer) that the caller gets in waiting_for_human.
+            try
+            {
+                var info = HumanWait.Describe(st?.Task, null, null, null, question);
+                card["waiting"] = info.ToJson();
+                card["description"] = info.WindowText();
+            }
+            catch { }
+        }
         log.Write("app", "ask", (human ? "Question only the user can answer: " : "Question for the user: ") + question, status: "warn");
         if (human) { try { st?.Options?.UserWaiting?.Invoke(question); } catch { } }
         try

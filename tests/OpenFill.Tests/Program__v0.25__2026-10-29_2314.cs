@@ -729,6 +729,8 @@ await T.Section("Imported credentials: list, select, fill login+password, submit
             await Task.Delay(400);
             await browser.ExtractAsync();
         }
+        await HumanAccountTests.RunRegistryAsync(() => new ToolRegistry(browser, log, config, new OutputLimiter(paths.Overflow, config.ToolOutputLimitChars),
+            new SiteNotesStore(paths.Notes, log), new HeadlessInteraction(), new GapRecorder(paths.GapsFile, log)));
         // Multiple historical routers may have exactly the same URL and login.
         // Luna must ask for an explicit realm/source_id rather than guessing which password to use.
         var routerIdA = Guid.NewGuid().ToString("N");
@@ -1170,9 +1172,9 @@ await AddressHistoryTests.RunAsync();
 await DefaultsTests.RunAsync();
 await SharedTests.RunAsync();
 await CapturePipelineTests.RunBrowserAsync(testsite, Page);
-if (args.Contains("mcp-only", StringComparer.OrdinalIgnoreCase)) { await JevGateTests.RunAsync(); await IntakeGateTests.RunAsync(); await AccountRecordTests.RunAsync(); await McpTests.RunAsync(); return T.Report(); }
+if (args.Contains("mcp-only", StringComparer.OrdinalIgnoreCase)) { await JevGateTests.RunAsync(); await IntakeGateTests.RunAsync(); await AccountRecordTests.RunAsync(); await HumanAccountTests.RunAsync(); await McpTests.RunAsync(); return T.Report(); }
 await JevGateTests.RunAsync();
-await IntakeGateTests.RunAsync(); await AccountRecordTests.RunAsync();
+await IntakeGateTests.RunAsync(); await AccountRecordTests.RunAsync(); await HumanAccountTests.RunAsync();
 await McpTests.RunAsync();
 await FileTransferTests.RunAsync();
 await ParallelTests.RunAsync(testsite, Page);

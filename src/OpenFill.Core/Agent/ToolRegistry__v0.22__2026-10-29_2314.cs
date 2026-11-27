@@ -156,6 +156,48 @@ public sealed class ToolRegistry
             return result;
         };
 
+    /// <summary>Etap 4: the ordered Google account e-mail (the login of the task when it is an e-mail), or null.</summary>
+    public string? GoogleLogin => GoogleAccount.IsEmail(LoginHint) ? LoginHint!.Trim() : null;
+
+    /// <summary>Last page the model read with get_page (used by the Etap 4.2 account check; tests may set it).</summary>
+    public PageModel? LastPage { get => _lastPage; set => _lastPage = value; }
+
+    /// <summary>Etap 4.1: adds authuser=&lt;ordered e-mail&gt; to Google addresses in navigate / act_many navigate arguments. True when an address changed.</summary>
+    public bool ApplyGoogleAddress(string toolName, JsonObject args) => GoogleAccount.RewriteArgs(toolName, args, GoogleLogin);
+
+    /// <summary>
+    /// Etap 4.2: the e-mail of the active Google account when it is known from the last page and differs from the ordered account; otherwise null.
+    /// Enforced in code only when the page shows an explicit Google account label; without one the check is left to the model prompt.
+    /// </summary>
+    public string? GoogleAccountMismatch()
+    {
+        if (GoogleLogin is not { } ordered || _lastPage is null) return null;
+        if (!Uri.TryCreate(_lastPage.Url, UriKind.Absolute, out var u) || !GoogleAccount.IsGoogleHost(u.Host)) return null;
+        var active = GoogleAccount.ActiveEmailOf(_lastPage.Raw);
+        return active is not null && !GoogleAccount.SameAccount(active, ordered) ? active : null;
+    }
+
+    private Task<ToolResult> BlockAccountMismatch(string active, string ordered)
+    {
+        Conclusion = new RunConclusion("failed", GoogleAccount.MismatchSummary(active, ordered), null, FinishReason: GoogleAccount.FinishReason);
+        _log.Write("agent", "account_mismatch", "Google account mismatch blocked by code",
+            new { active, ordered, runId = _log.CurrentRunId }, status: "warn");
+        return Task.FromResult(ToolResult.Error("ACCOUNT_MISMATCH: the active Google account is " + active + " but the task is for " + ordered + ". Nothing was changed. The task is ending now. Do not continue."));
+    }
+
+    private Func<JsonObject, CancellationToken, Task<ToolResult>> GuardGoogleAccount(string toolName, Func<JsonObject, CancellationToken, Task<ToolResult>> inner)
+        => (args, ct) =>
+        {
+            if (GoogleLogin is { } ordered)
+            {
+                if (ApplyGoogleAddress(toolName, args))
+                    _log.Write("agent", "google_authuser", "Added authuser to a Google address", new { tool = toolName, ordered }, status: "ok");
+                if (Conclusion is null && GoogleAccount.IsChangingCall(toolName, args) && GoogleAccountMismatch() is { } active)
+                    return BlockAccountMismatch(active, ordered);
+            }
+            return inner(args, ct);
+        };
+
     /// <summary>Asks the person (or the controlling model, for MCP tasks) a question outside the ask_user tool, e.g. whether to go on after the step limit.</summary>
     public Task<string> AskUserAsync(string question, IReadOnlyList<string>? options, CancellationToken ct) => _ui.AskAsync(question, options, ct);
 
@@ -2272,6 +2314,7 @@ public sealed class ToolRegistry
                 "For MCP tasks, call with user_only=false FIRST: the question is routed to the calling model through needs_input and can be answered with openfill_reply. " +
                 "If the calling model cannot answer, does not respond in time, or direct human interaction is necessary, call again with user_only=true: the question then goes only to the person in the OpenFill window. " +
                 "For panel-only tasks, user_only=false routes to the panel directly. Specify what is missing and where a code was sent, if known. " +
+                "When you need the person, say in the question exactly what is missing (password, code from SMS or e-mail, confirmation on the phone) and for which service and account; OpenFill reports it to the caller in structured fields. " +
                 "Consolidate related questions whenever practical. The question card includes a \"Choose file...\" button for file paths. In unattended mode an answer may not be available.",
             Parameters = Schema(Obj(
                 ("question", Str()),
@@ -2414,13 +2457,13 @@ public sealed class ToolRegistry
             }
         });
 
-        // Etap 3.4: code chokepoint for password reset / recovery on every tool that can move the browser or click.
+        // Etap 3.4 + 4.1/4.2: code chokepoints on every tool that can move the browser or click: password reset (B5), Google authuser address, Google account check.
         foreach (var guarded in new[] { "navigate", "act", "act_many", "act_locator", "run_js" })
         {
             var index = tools.FindIndex(t => t.Name == guarded);
             if (index < 0) continue;
             var original = tools[index];
-            tools[index] = new Tool { Name = original.Name, Description = original.Description, Parameters = original.Parameters, Handler = GuardReset(guarded, original.Handler) };
+            tools[index] = new Tool { Name = original.Name, Description = original.Description, Parameters = original.Parameters, Handler = GuardGoogleAccount(guarded, GuardReset(guarded, original.Handler)) };
         }
         return tools;
     }

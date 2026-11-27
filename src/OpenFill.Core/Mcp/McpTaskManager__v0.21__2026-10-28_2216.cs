@@ -43,6 +43,8 @@ public sealed class McpTaskRecord
     /// <summary>Name the calling chat gave for itself when it handed over the task (for example Bishop, GPT, Papa).</summary>
     public string? Requester { get; set; }
     public string? Question { get; set; }
+    /// <summary>Etap 4.3: service, account, what is needed and which computer, while status is waiting_for_user (not saved).</summary>
+    [JsonIgnore] public HumanWaitInfo? Waiting { get; set; }
     /// <summary>Id of the earlier task this one continues (same browser tab or the same last address).</summary>
     public string? ContinuedFrom { get; set; }
     /// <summary>Stable end-user business goal across explicitly linked runs and continuations.</summary>
@@ -221,7 +223,8 @@ public sealed class McpTaskManager
                 parsed.Scheme is not ("http" or "https") ||
                 !string.IsNullOrEmpty(parsed.UserInfo) || !string.IsNullOrEmpty(parsed.Fragment))
                 return Error("local_plan_v1_draft requires a full http(s) start_url without credentials or fragment.");
-            startUrl = parsed.AbsoluteUri;
+            // Etap 4.1: a Google start address gets authuser=<ordered e-mail> from the code (no /u/N guessing by the model).
+            startUrl = GoogleAccount.ApplyAuthUser(parsed.AbsoluteUri, GoogleAccount.OrderedEmail(account, task));
         }
         else if (!string.IsNullOrWhiteSpace(startUrl))
             return Error("start_url is only supported with local_plan_v1_draft.");
@@ -614,12 +617,16 @@ public sealed class McpTaskManager
                 rec.Status = "waiting_for_user";
                 rec.Question = question;
                 rec.Options = null;
+                string? lastUrl = null;
+                try { lastUrl = _host.LastUrlOf(rec.Id); } catch { }
+                rec.Waiting = HumanWait.Describe(rec.TaskText, rec.Account, rec.PageUrl, lastUrl, question);
                 Touch(rec);
             }
             else if (rec.Status == "waiting_for_user")
             {
                 rec.Status = "running";
                 rec.Question = null;
+                rec.Waiting = null;
                 Touch(rec);
             }
         }
@@ -1151,7 +1158,7 @@ public sealed class McpTaskManager
                     "user_stop" => "user",
                     "requester_cancel" => "requesting_model",
                     "model_finish" or "model_partial" or "model_blocked" => "luna",
-                    "password_reset_blocked" => "openfill_code",
+                    "password_reset_blocked" or "account_mismatch" => "openfill_code",
                     _ => "system_or_unknown"
                 };
             }
@@ -1174,6 +1181,7 @@ public sealed class McpTaskManager
                     ["temporary"] = true, ["vault_saved"] = c.VaultSaved, ["change_immediately"] = true
                 }).ToArray());
             if (rec.Question is not null) o["question"] = rec.Question;
+            if (status == "waiting_for_user" && rec.Waiting is { } waiting) o["waiting_for_human"] = waiting.ToJson();
             if (rec.Options is { Count: > 0 }) o["options"] = new JsonArray(rec.Options.Select(x => (JsonNode)x).ToArray());
             if (rec.Activity.Count > 0 && status is "running" or "needs_input" or "waiting_for_user")
                 o["recent_activity"] = new JsonArray(rec.Activity.Select(x => (JsonNode)x).ToArray());
@@ -1209,7 +1217,7 @@ public sealed class McpTaskManager
                     "Check this task_id after meaningful progress." +
                     (warn is null ? "" : " WARNING: " + warn),
                 "needs_input" => "OpenFill is asking its calling model for missing information. Use what you already know and answer the question using openfill_reply with this task_id. Authorized credentials, verification codes and login links may be supplied when permitted by your operating environment. If you cannot answer, say so clearly: OpenFill may then ask the person in its own window without restarting the task.",
-                "waiting_for_user" => "OpenFill is waiting for the person at the computer to answer or complete an interactive authentication step in the OpenFill window; see question. " +
+                "waiting_for_user" => (rec.Waiting is { } w ? w.ChatText() + " " : "") + "OpenFill is waiting for the person at the computer to answer or complete an interactive authentication step in the OpenFill window; see question. " +
                     "This status is not answerable with openfill_reply; use that tool only if the status changes to needs_input. Do not ask the person to report back in chat or restart the task. " +
                     "Inform the person if attention is required, then monitor the existing task with openfill_task_status until its status changes.",
                 "done" => "Finished. Tell the user the result from summary; outcome says whether everything was done (success) or only partly (partial).",
