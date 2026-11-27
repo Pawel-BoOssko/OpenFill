@@ -1034,6 +1034,16 @@ public sealed class AppHost : IUserInteraction, IRunHost, IAsyncDisposable
     /// <summary>Stops one task from the OpenFill window, or all tasks when no key is given.</summary>
     public void Stop(string? taskKey) => StopWithReason(taskKey, "user_stop");
     public void StopFromRequester(string? taskKey) => StopWithReason(taskKey, "requester_cancel");
+    /// <summary>Etap 5.1: frees the domain locks of an orphaned task (no live run), so the site is usable again.</summary>
+    public void ReleaseTaskLocks(string taskKey)
+    {
+        lock (_lock)
+        {
+            if (_runs.ContainsKey(taskKey)) return; // a live run keeps its locks
+        }
+        Locks.ReleaseAll(taskKey);
+    }
+
     public void StopForMaintenance(string? taskKey) => StopWithReason(taskKey, "upgrade_interrupted");
 
     private void StopWithReason(string? taskKey, string reason)

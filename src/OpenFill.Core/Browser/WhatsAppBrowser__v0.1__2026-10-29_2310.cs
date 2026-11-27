@@ -517,7 +517,10 @@ public sealed class WhatsAppBrowser
             {
                 if (node?["direction"]?.GetValue<string>() != "out") continue;
                 var text = Clean(node?["text"]?.GetValue<string>() ?? "");
-                if (string.Equals(text, needle, StringComparison.Ordinal))
+                // Etap 5.0: a real bubble ends with the send time (e.g. "... 08:04"); tolerate that single trailing timestamp.
+                if (string.Equals(text, needle, StringComparison.Ordinal) ||
+                    (text.StartsWith(needle, StringComparison.Ordinal) &&
+                     System.Text.RegularExpressions.Regex.IsMatch(text[needle.Length..], @"^\s+\d{1,2}[:.]\d{2}(\s?[AaPp][Mm])?\s*$")))
                     found.Add(node?["id"]?.GetValue<string>() ?? "");
             }
             return found;

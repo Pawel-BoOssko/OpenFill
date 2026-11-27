@@ -83,6 +83,8 @@ public sealed class AppConfig
     public int MaxSteps { get; set; } = 60;
     /// <summary>How many times a task that is still making progress may be extended by another MaxSteps rounds.</summary>
     public int MaxStepExtensions { get; set; } = 5;
+    /// <summary>Etap 5.3: hard ceiling of steps per task, extensions included. Without raising it explicitly a task ends partial ("limit kroków") here.</summary>
+    public int HardMaxSteps { get; set; } = 150;
     public int ModelTimeoutSeconds { get; set; } = 180;
     public int ToolTimeoutSeconds { get; set; } = 60;
     public int TaskTimeoutMinutes { get; set; } = 30;

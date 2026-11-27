@@ -2,6 +2,7 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using OpenFill.Core.Agent;
+using OpenFill.Core.Hosting;
 using OpenFill.Core.Mcp;
 
 namespace OpenFill.Tests;
@@ -43,6 +44,10 @@ internal sealed class FakeRunHost : IRunHost
         StopActors.Add((taskKey, "maintenance"));
         Stop(taskKey);
     }
+
+    /// <summary>Etap 5.1: domain locks that the test host holds for tasks; released for orphans.</summary>
+    public DomainLocks Locks { get; } = new();
+    public void ReleaseTaskLocks(string taskKey) => Locks.ReleaseAll(taskKey);
 
     public Task<RunConclusion>? StartRun(string task) => StartRun(task, null);
 

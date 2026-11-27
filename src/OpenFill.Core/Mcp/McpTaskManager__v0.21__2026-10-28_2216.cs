@@ -104,6 +104,34 @@ public sealed class McpTaskManager
         _answerTimeout = answerTimeout;
     }
 
+    /// <summary>
+    /// Etap 5.1: call once when the host starts. Every persisted record still running/needs_input/waiting_for_user has no live run
+    /// in this process, so it becomes interrupted/partial (crash_interrupted) and its domain locks are released.
+    /// An unreadable or unwritable record is skipped (and counted) so startup never fails. Returns the number of records recovered.
+    /// </summary>
+    public int RecoverOrphansAtStartup()
+    {
+        var recovered = 0;
+        if (!Directory.Exists(_dir)) return 0;
+        string[] files;
+        try { files = Directory.GetFiles(_dir, "OF-*.json"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return 0; }
+        foreach (var f in files)
+        {
+            try
+            {
+                var r = JsonSerializer.Deserialize<McpTaskRecord>(File.ReadAllText(f));
+                if (r is null || !IsOpen(r)) continue;
+                lock (_lock) { if (_open.ContainsKey(r.Id)) continue; }
+                RecoverPersistedOrphan(r);
+                _host.ReleaseTaskLocks(r.Id);
+                recovered++;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+        }
+        return recovered;
+    }
+
     private static bool IsOpen(McpTaskRecord r) => r.Status is "running" or "needs_input" or "waiting_for_user";
 
     private List<McpTaskRecord> OpenRecords()
@@ -273,9 +301,10 @@ public sealed class McpTaskManager
                 if (!string.Equals(previousRequest.TaskText, task, StringComparison.Ordinal) ||
                     previousRequest.ExecutionMode != executionMode ||
                     previousRequest.StartUrl != startUrl ||
-                    previousRequest.MaxCostUsd != maxCostUsd ||
-                    previousRequest.MaxDurationSeconds != maxDurationSeconds ||
-                    (previousRequest.MaxIdleSeconds ?? 180) != effectiveIdleSeconds)
+                    // Etap 5.0: a stored limit of null (old records without budget fields) means "do not compare".
+                    (previousRequest.MaxCostUsd is not null && previousRequest.MaxCostUsd != maxCostUsd) ||
+                    (previousRequest.MaxDurationSeconds is not null && previousRequest.MaxDurationSeconds != maxDurationSeconds) ||
+                    (previousRequest.MaxIdleSeconds is not null && previousRequest.MaxIdleSeconds != effectiveIdleSeconds))
                     return KeyConflict(idempotencyKey, previousRequest.Id);
                 return Snapshot(previousRequest, "The request with this idempotency_key already exists; no duplicate was started.", previousFromDisk);
             }
@@ -1147,6 +1176,14 @@ public sealed class McpTaskManager
             if (rec.ContinuedFrom is not null) o["continued_from"] = rec.ContinuedFrom;
             if (o0Url is not null) o["last_url"] = o0Url;
             if (rec.Outcome is not null) o["outcome"] = rec.Outcome;
+            // Etap 5.4/5.5: honest three-value result next to (never instead of) status/outcome.
+            if (ClassifyResult(rec, status) is { } rk)
+            {
+                o["result_kind"] = rk.Kind;
+                if (rk.Reason is not null) o["result_reason"] = rk.Reason;
+                if (rk.Items is not null) o["result_items"] = new JsonArray(rk.Items.Select(x => (JsonNode)x).ToArray());
+                if (rk.ModelFailure) { o["model_failure"] = true; o["owner_notification_needed"] = true; }
+            }
             if (rec.MaxCostUsd is { } ceiling) o["max_cost_usd"] = ceiling;
             if (rec.MaxDurationSeconds is { } seconds) o["max_duration_seconds"] = seconds;
             if (rec.MaxIdleSeconds is { } idleCap) o["max_idle_seconds"] = idleCap;
@@ -1230,6 +1267,43 @@ public sealed class McpTaskManager
             };
             return o;
         }
+    }
+
+    internal sealed record ResultClass(string Kind, string? Reason, List<string>? Items, bool ModelFailure);
+
+    private static readonly HashSet<string> ModelFailureReasons = new(StringComparer.Ordinal)
+        { "model_api_error", "model_network_error", "model_response_timeout", "model_configuration_error" };
+
+    /// <summary>
+    /// Etap 5.4/5.5: done | not_done (with reason) | uncertain | done_partial (with the confirmed items). Null while the task is still open.
+    /// "partial" with no verified effect is not_done; a model outage is always named as such, never a plain "failed".
+    /// </summary>
+    internal static ResultClass? ClassifyResult(McpTaskRecord rec, string status)
+    {
+        if (status is "running" or "needs_input" or "waiting_for_user") return null;
+        var confirmed = rec.VerifiedActions?.Select(x => x.Recipient).ToList() ?? new List<string>();
+        var summaryHead = OutputLimiter.Head((rec.Summary ?? "").ReplaceLineEndings(" "), 200);
+        if (rec.StopReason is { } sr && ModelFailureReasons.Contains(sr))
+        {
+            var reason = "awaria modelu: " + sr + (summaryHead.Length > 0 ? " - " + summaryHead : "");
+            // Effects before the outage are unknown unless something was verified or the task already took steps.
+            if (confirmed.Count > 0) return new ResultClass("done_partial", reason, confirmed, true);
+            return new ResultClass(rec.Steps > 0 ? "uncertain" : "not_done", reason, null, true);
+        }
+        if (rec.VerifiedBatchTotal is { } total && total > 0 && confirmed.Count > 0 && confirmed.Count < total)
+            return new ResultClass("done_partial", $"{confirmed.Count} z {total} potwierdzone", confirmed, false);
+        if (status == "interrupted" || rec.StopReason is "crash_interrupted" or "upgrade_interrupted" or "external_cancel_unknown")
+            return new ResultClass("uncertain", "przerwane: skutek ostatniej akcji nieznany (" + (rec.StopReason ?? "interrupted") + ")", confirmed.Count > 0 ? confirmed : null, false);
+        if (status is "failed" or "blocked" or "cancelled" or "stopped_by_user" or "stopped")
+            return new ResultClass("not_done", (rec.StopReason ?? status) + (summaryHead.Length > 0 ? ": " + summaryHead : ""), null, false);
+        if (string.Equals(rec.Outcome, "partial", StringComparison.Ordinal))
+        {
+            if (confirmed.Count > 0) return new ResultClass("done_partial", "wykonano czesc", confirmed, false);
+            return new ResultClass("not_done", (rec.StopReason ?? "partial") + (summaryHead.Length > 0 ? ": " + summaryHead : ""), null, false);
+        }
+        if (status == "done")
+            return new ResultClass("done", null, rec.VerifiedBatchTotal is not null && confirmed.Count > 0 ? confirmed : null, false);
+        return new ResultClass("uncertain", status, null, false);
     }
 
     private static JsonObject Busy(IReadOnlyList<McpTaskRecord> open, int max)

@@ -64,6 +64,9 @@ public interface IRunHost
     /// </summary>
     JsonObject Maintenance(int? minutes, string? reason, string? by) => new() { ["active"] = false, ["running_tasks"] = 0 };
 
+    /// <summary>Etap 5.1: releases the web-domain locks of a task that has no live run (an orphan found at start). Hosts without domain locks ignore it.</summary>
+    void ReleaseTaskLocks(string taskKey) { }
+
     /// <summary>Steps, cost and warning of a task (running or just ended); null when the host does not measure.</summary>
     RunProgress? ProgressOf(string taskKey) => null;
 

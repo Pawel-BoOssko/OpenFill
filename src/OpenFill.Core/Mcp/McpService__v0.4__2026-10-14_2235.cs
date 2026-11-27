@@ -45,6 +45,13 @@ public sealed class McpService : IAsyncDisposable
             log.Write("mcp", "intake_refusal", $"rule={rule}; requester={who}; task=\"{excerpt}\"", status: "warn"));
         var tasks = new McpTaskManager(host, paths.Tasks,
             TimeSpan.FromMinutes(Math.Max(1, config.CallerAnswerTimeoutMinutes)), jevGate, intakeGate);
+        // Etap 5.1: orphaned running/needs_input records from an earlier process become interrupted/partial; their domain locks are freed.
+        try
+        {
+            var orphans = tasks.RecoverOrphansAtStartup();
+            if (orphans > 0) log.Write("mcp", "orphans", $"{orphans} orphaned task record(s) marked interrupted at start", status: "warn");
+        }
+        catch (Exception ex) { log.Write("mcp", "orphans", "Orphan cleanup failed: " + ex.Message, status: "error"); }
         var server = new McpServer(tasks, secret, config.McpPort, msg => log.Write("mcp", "request", msg, status: "info"), paths.Screenshots, paths.SharedFor(config.SharedFolder), jevInspector, paths.OperationalDatabase);
         server.Start();
         var path = "/mcp/" + secret;
