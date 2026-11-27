@@ -51,7 +51,7 @@ public sealed class TaskRun
     }
 
     /// <summary>Opens the run files now (so events from the preparation of the tab already belong to this task) and returns the run id.</summary>
-    public string Begin() => Log.CurrentRunId ?? Log.BeginRun();
+    public string Begin() => Log.CurrentRunId ?? Log.BeginRun(taskKey: _usageTaskKey);
 
     /// <summary>Stops listening to the browser tab (the task is over; the tab stays open for the person or for a continued task).</summary>
     public void Detach() => Browser.Detach();

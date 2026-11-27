@@ -35,6 +35,8 @@ public sealed class EventLog : IDisposable
     private readonly EventLog _root;
     private readonly object _lock;          // one lock for the whole family (root and forks)
     private readonly string _logsDir;
+    private StreamWriter? _commandWriter;
+    private string? _taskKey;
     private readonly string _runsDir;
     private StreamWriter? _appWriter;       // root only
     private StreamWriter? _usageWriter;     // root only
@@ -74,7 +76,7 @@ public sealed class EventLog : IDisposable
     private static StreamWriter Open(string path) =>
         new(new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite), new UTF8Encoding(false)) { AutoFlush = true };
 
-    public string BeginRun(string? runId = null)
+    public string BeginRun(string? runId = null, string? taskKey = null)
     {
         lock (_lock)
         {
@@ -84,6 +86,10 @@ public sealed class EventLog : IDisposable
             CurrentNetworkFile = Path.Combine(_runsDir, $"run_{CurrentRunId}_network.ndjson");
             _runWriter = Open(CurrentRunFile);
             _networkWriter = Open(CurrentNetworkFile);
+            _taskKey = taskKey;
+            var safeKey = string.IsNullOrWhiteSpace(taskKey) ? CurrentRunId : string.Concat(taskKey.Select(c => char.IsLetterOrDigit(c) || c == '-' || c == '_' ? c : '_'));
+            _commandWriter = Open(Path.Combine(_runsDir, $"commands_{safeKey}.log"));
+            _taskKey = null;
             return CurrentRunId;
         }
     }
@@ -95,6 +101,9 @@ public sealed class EventLog : IDisposable
 
     private void EndRunLocked()
     {
+        _commandWriter?.Dispose();
+        _commandWriter = null;
+        _taskKey = null;
         _runWriter?.Dispose();
         _networkWriter?.Dispose();
         _runWriter = null;
@@ -114,6 +123,9 @@ public sealed class EventLog : IDisposable
         LogEvent ev;
         lock (_lock)
         {
+            if (((source == "session" && eventType == "start") || (source == "app" && eventType == "tab")) && node is JsonObject start &&
+                start["taskKey"] is JsonNode key)
+                _taskKey = key.ToString();
             ev = new LogEvent(++_root._seq, DateTime.UtcNow, CurrentRunId, source, eventType, status,
                 Redactor.Text(message), Redactor.Node(node));
             var line = JsonSerializer.Serialize(ev, Ndjson);
@@ -129,6 +141,37 @@ public sealed class EventLog : IDisposable
         }
         try { _root.Published?.Invoke(ev); } catch { /* a subscriber must not stop logging */ }
         return ev;
+    }
+
+    /// <summary>Append-only, human-readable full tool exchange. One file per run.</summary>
+    public void WriteCommandCall(string call, string comment)
+    {
+        lock (_lock)
+        {
+            if (_commandWriter is null) return;
+            try
+            {
+                _commandWriter.WriteLine($"// ZLECENIE: {_taskKey ?? CurrentRunId} | RUN: {CurrentRunId} | UTC: {DateTime.UtcNow:O}");
+                _commandWriter.WriteLine(Redactor.Text(call) + " // " + Redactor.Text(comment).Replace("\r", " ").Replace("\n", " "));
+            }
+            catch { /* logging failure must not interrupt the task */ }
+        }
+    }
+    public void WriteCommandResult(string result, bool ok, string? imageBase64 = null)
+    {
+        lock (_lock)
+        {
+            if (_commandWriter is null) return;
+            try
+            {
+                _commandWriter.WriteLine("// WYNIK: " + (ok ? "OK" : "ERROR"));
+                _commandWriter.WriteLine(Redactor.Text(result));
+                if (imageBase64 is not null)
+                    _commandWriter.WriteLine("// IMAGE_JPEG_BASE64:\n" + imageBase64);
+                _commandWriter.WriteLine();
+            }
+            catch { /* logging failure must not interrupt the task */ }
+        }
     }
 
     /// <summary>Raw network traffic (after redaction) to a separate file, without sending to the panel.</summary>

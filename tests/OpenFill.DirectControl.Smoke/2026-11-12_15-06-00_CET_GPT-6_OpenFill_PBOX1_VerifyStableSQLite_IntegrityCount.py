@@ -1,0 +1,1 @@
+﻿import sqlite3,sys;db=sqlite3.connect(sys.argv[1]);print('SQLITE_OK='+str(db.execute('PRAGMA integrity_check').fetchone()[0]));print('CHAT_COUNT='+str(db.execute('SELECT count(*) FROM chat_visits').fetchone()[0]))
