@@ -67,6 +67,9 @@ internal sealed class FakeRunHost : IRunHost
             if (task.Contains("TEMP_CREDENTIAL_TEST"))
                 return new RunConclusion("success", "Temporary account credential created", null,
                     new[] { new TemporaryCredential("example.invalid", "local-demo", "mock-value-123", true) });
+            if (task.Contains("ACCOUNT_RECORD_TEST"))
+                return new RunConclusion("success", "Account created", null, null, null,
+                    new[] { new AccountRecord("pracuj.pl", "Hanna Test, job applications", "hanna.test@example.com", "Rec-Pass-77", "created", "2026-11-27T20:00:00Z") });
             if (task.Contains("ASKME"))
             {
                 var ans = await options!.Ask!("Which date?", new[] { "May", "June" }, ct);

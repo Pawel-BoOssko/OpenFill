@@ -47,7 +47,11 @@ public static class ImportedCredentialVault
     [DllImport("advapi32.dll", EntryPoint = "CredFree")]
     private static extern void CredFree(IntPtr p);
 
-    public sealed record Account(string Origin, string Login, string Target, string? Realm = null, long CreatedMillis = 0, long LastUsedMillis = 0, long ChangedMillis = 0, string? SourceId = null);
+    public sealed record Account(string Origin, string Login, string Target, string? Realm = null, long CreatedMillis = 0, long LastUsedMillis = 0, long ChangedMillis = 0, string? SourceId = null,
+        string? Owner = null, string? Source = null, string? CreatedUtc = null);
+
+    /// <summary>Etap 3: account-record metadata kept in the entry comment (never the password): whose account, where it came from, when it was created.</summary>
+    public sealed record RecordMeta(string Owner, string Source, string CreatedUtc);
 
     public static string? NormalizeOrigin(string value)
     {
@@ -63,7 +67,7 @@ public static class ImportedCredentialVault
         return Prefix + Convert.ToHexString(hashed);
     }
 
-    public static (bool Saved, string Message) Save(string sourceUrl, string login, string password, string? realm = null, string? sourceId = null, long createdMillis = 0, long lastUsedMillis = 0, long changedMillis = 0)
+    public static (bool Saved, string Message) Save(string sourceUrl, string login, string password, string? realm = null, string? sourceId = null, long createdMillis = 0, long lastUsedMillis = 0, long changedMillis = 0, RecordMeta? meta = null)
     {
         if (!OperatingSystem.IsWindows()) return (false, "Windows Credential Manager unavailable");
         var origin = NormalizeOrigin(sourceUrl);
@@ -80,7 +84,8 @@ public static class ImportedCredentialVault
             if (existed) CredFree(previous);
             var entry = new Credential
             {
-                Type = Generic, TargetName = name, Comment = string.IsNullOrWhiteSpace(sourceId) ? origin : EncodeMetadata(origin, realm, sourceId, createdMillis, lastUsedMillis, changedMillis),
+                Type = Generic, TargetName = name, Comment = meta is not null ? EncodeRecordMetadata(origin, meta)
+                    : string.IsNullOrWhiteSpace(sourceId) ? origin : EncodeMetadata(origin, realm, sourceId, createdMillis, lastUsedMillis, changedMillis),
                 UserName = login, Persist = PersistLocalMachine,
                 CredentialBlobSize = (uint)bytes.Length, CredentialBlob = pointer
             };
@@ -122,12 +127,33 @@ public static class ImportedCredentialVault
             i = sourceId.Length > 50 ? sourceId[..50] : sourceId,
             c = createdMillis, u = lastUsedMillis, p = changedMillis });
 
+    // Etap 3 record metadata. Credential Manager comments are limited to 256 characters, so the owner is clipped.
+    private static string EncodeRecordMetadata(string origin, RecordMeta meta)
+    {
+        string Clip(string? s, int n) => (s ?? "").Length > n ? s![..n] : s ?? "";
+        var text = "OF3:" + JsonSerializer.Serialize(new { o = origin, w = Clip(meta.Owner, 80), s = Clip(meta.Source, 20), c = Clip(meta.CreatedUtc, 30) });
+        return text.Length <= 250 ? text : "OF3:" + JsonSerializer.Serialize(new { o = origin, w = Clip(meta.Owner, 20), s = Clip(meta.Source, 20), c = Clip(meta.CreatedUtc, 30) });
+    }
+
     private static Account? AccountFromCredential(Credential c)
     {
         string originText = c.Comment ?? "";
-        string? realm = null, id = null;
+        string? realm = null, id = null, owner = null, source = null, createdUtc = null;
         long created = 0, used = 0, changed = 0;
-        if (originText.StartsWith("OF2:", StringComparison.Ordinal))
+        if (originText.StartsWith("OF3:", StringComparison.Ordinal))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(originText[4..]);
+                var r = doc.RootElement;
+                originText = r.GetProperty("o").GetString() ?? "";
+                owner = r.TryGetProperty("w", out var w) ? w.GetString() : null;
+                source = r.TryGetProperty("s", out var s) ? s.GetString() : null;
+                createdUtc = r.TryGetProperty("c", out var cu) ? cu.GetString() : null;
+            }
+            catch { return null; }
+        }
+        else if (originText.StartsWith("OF2:", StringComparison.Ordinal))
         {
             try
             {
@@ -141,10 +167,11 @@ public static class ImportedCredentialVault
                 changed = r.TryGetProperty("p", out var pdate) ? pdate.GetInt64() : 0;
             }
             catch { return null; }
+            source = "firefox_import";
         }
         var origin = NormalizeOrigin(originText);
         return origin is not null && c.TargetName.StartsWith(Prefix, StringComparison.Ordinal)
-            ? new Account(origin, c.UserName ?? "", c.TargetName, realm, created, used, changed, id) : null;
+            ? new Account(origin, c.UserName ?? "", c.TargetName, realm, created, used, changed, id, owner, source, createdUtc) : null;
     }
     /// <summary>Exact-origin lookup. This remains the default boundary for using a credential.</summary>
     public static IReadOnlyList<Account> ListForSite(string url)

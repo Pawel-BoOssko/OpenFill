@@ -36,6 +36,10 @@ public sealed class McpTaskRecord
     public string? Summary { get; set; }
     /// <summary>Generated temporary passwords explicitly passed through to the authorized calling model.</summary>
     public List<TemporaryCredential>? TemporaryCredentials { get; set; }
+    /// <summary>Etap 3: account records (service, owner, login, password, source, date) created or confirmed by this task; also stored in the one OpenFill account store.</summary>
+    public List<AccountRecord>? AccountRecords { get; set; }
+    /// <summary>Etap 3.4: the order explicitly allows a password reset / recovery (default false).</summary>
+    public bool AllowPasswordReset { get; set; }
     /// <summary>Name the calling chat gave for itself when it handed over the task (for example Bishop, GPT, Papa).</summary>
     public string? Requester { get; set; }
     public string? Question { get; set; }
@@ -185,7 +189,7 @@ public sealed class McpTaskManager
         string? executionMode = null, string? startUrl = null,
         double? maxCostUsd = null, int? maxDurationSeconds = null, int? maxIdleSeconds = null,
         string? pageUrl = null, string? account = null, string? expectedResult = null, string? scriptDockUnavailableReason = null,
-        bool skipIntake = false)
+        bool skipIntake = false, bool allowPasswordReset = false)
     {
         task ??= "";
         var defaults = LunaTaskGuardProfile.Defaults(task);
@@ -342,6 +346,7 @@ public sealed class McpTaskManager
                 Account = string.IsNullOrWhiteSpace(account) ? null : account.Trim(),
                 ExpectedResult = string.IsNullOrWhiteSpace(expectedResult) ? null : expectedResult.Trim(),
                 ScriptDockUnavailableReason = string.IsNullOrWhiteSpace(scriptDockUnavailableReason) ? null : scriptDockUnavailableReason.Trim(),
+                AllowPasswordReset = allowPasswordReset,
                 Status = "running",
                 ContinuedFrom = prior?.Id,
                 BusinessGoalId = goalPrior?.BusinessGoalId ?? goalPrior?.Id,
@@ -369,7 +374,8 @@ public sealed class McpTaskManager
             AutomaticContinuation: prior is not null && string.IsNullOrWhiteSpace(continueTaskId),
             ExecutionMode: executionMode, StartUrl: startUrl,
             GoalId: recNew.BusinessGoalId, GoalText: recNew.BusinessGoalText,
-            Safety: new TaskSafetyLimits(maxCostUsd, maxDurationSeconds, effectiveIdleSeconds));
+            Safety: new TaskSafetyLimits(maxCostUsd, maxDurationSeconds, effectiveIdleSeconds),
+            AllowPasswordReset: allowPasswordReset);
 
         StartResult started;
         try { started = _host.TryStart(task, options); }
@@ -655,9 +661,65 @@ public sealed class McpTaskManager
         }
     }
 
+    /// <summary>Where account records go (Etap 3.2c). The default is the one OpenFill account store; tests replace it.</summary>
+    public Func<AccountRecord, (bool Saved, string Message)> AccountSaver { get; set; } = AccountRecordStore.Save;
+
+    /// <summary>Where account records are read from (Etap 3.3). The default is the one OpenFill account store; tests replace it.</summary>
+    public Func<string?, string?, IReadOnlyList<AccountRecord>> RecordLookup { get; set; } = (service, owner) => AccountRecordStore.Lookup(service, owner);
+
+    /// <summary>openfill_credentials: the account records for a service (and optional owner/login fragment). Never logged with the password.</summary>
+    public JsonObject Credentials(string? service, string? owner, string? requester, string? chat)
+    {
+        if (CleanWho(requester) is null || CleanWho(chat) is null)
+            return new JsonObject { ["status"] = "needs_identity", ["message"] = "requester and chat are required, exactly as in openfill_start_task." };
+        if (string.IsNullOrWhiteSpace(service))
+            return Error("service is required (address or domain fragment, for example pracuj.pl).");
+        IReadOnlyList<AccountRecord> found;
+        try { found = RecordLookup(service, owner); }
+        catch (Exception ex) { return Error("The account store could not be read: " + ex.Message); }
+        if (found.Count == 0)
+            return new JsonObject
+            {
+                ["status"] = "not_found",
+                ["message"] = "OpenFill has no account record for this service" + (string.IsNullOrWhiteSpace(owner) ? "" : " and owner/login") + ".",
+                ["next_step"] = "Start an OpenFill task with the account and password if you have them, or ask the user for the missing password."
+            };
+        return new JsonObject
+        {
+            ["status"] = "ok",
+            ["count"] = found.Count,
+            ["records"] = new JsonArray(found.Select(r => (JsonNode)new JsonObject
+            {
+                ["service"] = r.Service, ["owner"] = r.Owner, ["login"] = r.Login, ["password"] = r.Password,
+                ["source"] = r.Source, ["created_utc"] = r.CreatedUtc
+            }).ToArray())
+        };
+    }
+
     private void Complete(Live live, RunConclusion c)
     {
         var rec = live.Rec;
+        // Etap 3.2c: a password given in the order is saved as a record once the task succeeded (the login worked).
+        var records = c.AccountRecords?.ToList() ?? new List<AccountRecord>();
+        if (c.Status == "success")
+        {
+            try
+            {
+                var given = ResetHints.RecordFromTask(rec.TaskText, rec.Account, rec.PageUrl);
+                if (given is not null && !records.Any(r => string.Equals(r.Login, given.Login, StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(AccountRecordStore.NormalizeService(r.Service), AccountRecordStore.NormalizeService(given.Service), StringComparison.OrdinalIgnoreCase)))
+                {
+                    var (saved, _) = AccountSaver(given);
+                    if (saved) records.Add(given);
+                }
+            }
+            catch { /* saving a record must never break completion of the task */ }
+        }
+        var summary = c.Summary;
+        if (records.Count > 0)
+            summary = (summary ?? "") + (string.IsNullOrWhiteSpace(summary) ? "" : "\n") +
+                "Rekord konta: " + string.Join("; ", records.Select(r => r.Service + ", " + (string.IsNullOrWhiteSpace(r.Owner) ? "(bez właściciela)" : r.Owner) + ", login " + r.Login + " [" + r.Source + "]")) +
+                " - zapisany w magazynie OpenFill, hasło w polu account_record.";
         lock (_lock)
         {
             if (rec.Status == "interrupted")
@@ -691,8 +753,9 @@ public sealed class McpTaskManager
             });
             if (_host.ProgressOf(rec.Id) is { } prog) { rec.Steps = prog.Steps; rec.CostUsd = Math.Round(prog.CostUsd, 4); }
             rec.Outcome = c.Status;
-            rec.Summary = c.Summary;
+            rec.Summary = summary;
             rec.TemporaryCredentials = c.TemporaryCredentials?.ToList();
+            rec.AccountRecords = records.Count > 0 ? records : null;
             rec.Question = null;
             rec.Options = null;
             _open.Remove(rec.Id);
@@ -1088,11 +1151,22 @@ public sealed class McpTaskManager
                     "user_stop" => "user",
                     "requester_cancel" => "requesting_model",
                     "model_finish" or "model_partial" or "model_blocked" => "luna",
+                    "password_reset_blocked" => "openfill_code",
                     _ => "system_or_unknown"
                 };
             }
             if (_host.TabDetailsOf(rec.Id) is { } tabDetails) o["browser_tab"] = tabDetails.DeepClone();
             if (rec.Summary is not null) o["summary"] = rec.Summary;
+            if (rec.AccountRecords is { Count: > 0 })
+            {
+                JsonNode Rec(AccountRecord r) => new JsonObject
+                {
+                    ["service"] = r.Service, ["owner"] = r.Owner, ["login"] = r.Login, ["password"] = r.Password,
+                    ["source"] = r.Source, ["created_utc"] = r.CreatedUtc
+                };
+                o["account_record"] = Rec(rec.AccountRecords[^1]);
+                if (rec.AccountRecords.Count > 1) o["account_records"] = new JsonArray(rec.AccountRecords.Select(Rec).ToArray());
+            }
             if (rec.TemporaryCredentials is { Count: > 0 })
                 o["temporary_credentials"] = new JsonArray(rec.TemporaryCredentials.Select(c => (JsonNode)new JsonObject
                 {

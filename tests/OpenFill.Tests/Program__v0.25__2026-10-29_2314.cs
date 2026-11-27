@@ -690,6 +690,45 @@ await T.Section("Imported credentials: list, select, fill login+password, submit
         T.Check("credential fill: password-only step still succeeds", passwordOnly.Ok);
         T.Contains("credential fill: missing login field reported", passwordOnly.Output, "loginFieldFound=False");
         T.NotContains("credential fill: password-only output hides password", passwordOnly.Output, password1);
+        // Etap 3: save_temporary_password writes a full record to the one store; the reset chokepoint blocks in code.
+        {
+            var of3Service = "of3-record-test.example";
+            var of3Login = "of3.user+" + Guid.NewGuid().ToString("N")[..6] + "@example.com";
+            try
+            {
+                var saved = await CallCredentialTool("save_temporary_password", new { service = of3Service, login = of3Login, password = "Of3-Secret-Pass!1", owner = "OF3 test, Jan Test" });
+                T.Check("etap3: save_temporary_password ok", saved.Ok);
+                T.NotContains("etap3: save output hides password", saved.Output, "Of3-Secret-Pass!1");
+                var found = AccountRecordStore.Lookup(of3Service, "Jan Test");
+                T.Eq("etap3: one record readable by service+owner", 1, found.Count);
+                T.Eq("etap3: password readable from the single store", "Of3-Secret-Pass!1", found.Count > 0 ? found[0].Password : "");
+                T.Eq("etap3: source created", "created", found.Count > 0 ? found[0].Source : "");
+                T.Check("etap3: also visible to the login tools (imported)", ImportedCredentialVault.ListForDomain(of3Service).Any(a => a.Login == of3Login));
+
+                // 3.4: with allow_password_reset=false the reset page is blocked in code before any network call.
+                registry.AllowPasswordReset = false; registry.ServiceHint = of3Service; registry.LoginHint = of3Login;
+                var blocked = await CallCredentialTool("navigate", new { url = "http://127.0.0.1:1/forgot-password" });
+                T.Check("etap3: reset navigation blocked (not ok)", !blocked.Ok);
+                T.Contains("etap3: block explains", blocked.Output, "PASSWORD_RESET_BLOCKED");
+                T.Eq("etap3: conclusion is the B5 finish reason", ResetGuard.FinishReason, registry.Conclusion?.FinishReason ?? "");
+                T.Contains("etap3: B5 text names the account", registry.Conclusion?.Summary ?? "", of3Login);
+                T.Contains("etap3: B5 says not done", registry.Conclusion?.Summary ?? "", "NIE ZROBIONE");
+
+                // allow_password_reset=true: the guard lets the same navigation through.
+                var registry2 = new ToolRegistry(browser, log, config, new OutputLimiter(paths.Overflow, config.ToolOutputLimitChars),
+                    new SiteNotesStore(paths.Notes, log), new HeadlessInteraction(), new GapRecorder(paths.GapsFile, log));
+                registry2.AllowPasswordReset = true;
+                var tools2 = registry2.Build().ToDictionary(t => t.Name);
+                var passed = await tools2["navigate"].Handler(System.Text.Json.JsonSerializer.SerializeToNode(new { url = site.BaseUrl + "credential-login/forgot-password" })!.AsObject(), CancellationToken.None);
+                T.NotContains("etap3: allow_password_reset=true is not blocked", passed.Output ?? "", "PASSWORD_RESET_BLOCKED");
+                T.Check("etap3: allow_password_reset=true leaves no B5 conclusion", registry2.Conclusion is null);
+            }
+            finally { AccountRecordStore.Delete(of3Service, of3Login); }
+            // The guard test moved the shared browser away; the next section (same-IP) expects the login page.
+            await browser.NavigateAsync(site.BaseUrl + "credential-login");
+            await Task.Delay(400);
+            await browser.ExtractAsync();
+        }
         // Multiple historical routers may have exactly the same URL and login.
         // Luna must ask for an explicit realm/source_id rather than guessing which password to use.
         var routerIdA = Guid.NewGuid().ToString("N");
@@ -1131,9 +1170,9 @@ await AddressHistoryTests.RunAsync();
 await DefaultsTests.RunAsync();
 await SharedTests.RunAsync();
 await CapturePipelineTests.RunBrowserAsync(testsite, Page);
-if (args.Contains("mcp-only", StringComparer.OrdinalIgnoreCase)) { await JevGateTests.RunAsync(); await IntakeGateTests.RunAsync(); await McpTests.RunAsync(); return T.Report(); }
+if (args.Contains("mcp-only", StringComparer.OrdinalIgnoreCase)) { await JevGateTests.RunAsync(); await IntakeGateTests.RunAsync(); await AccountRecordTests.RunAsync(); await McpTests.RunAsync(); return T.Report(); }
 await JevGateTests.RunAsync();
-await IntakeGateTests.RunAsync();
+await IntakeGateTests.RunAsync(); await AccountRecordTests.RunAsync();
 await McpTests.RunAsync();
 await FileTransferTests.RunAsync();
 await ParallelTests.RunAsync(testsite, Page);

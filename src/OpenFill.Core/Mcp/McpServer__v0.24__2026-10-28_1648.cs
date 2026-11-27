@@ -416,6 +416,7 @@ For external applications such as Networking Radar, supply a unique idempotency_
                     ["max_cost_usd"] = Prop("number", "Optional HARD stop per task in USD, 0.001..50. The current in-flight model request can exceed the cap; no new model/browser action runs after reaching it. Other site cost limits still apply."),
                     ["max_duration_seconds"] = Prop("integer", "Optional wall-clock lifetime of this task, 10..36000 seconds, including waiting and setup. On expiry cancel this task only."),
                     ["max_idle_seconds"] = Prop("integer", "Optional no-progress watchdog, 15..3600 seconds; default 180. Count model steps, not repeated polling; human-input waiting is excluded."),
+                    ["allow_password_reset"] = Prop("boolean", "Optional, default false. Set true ONLY when you explicitly order a password reset or account recovery. With false, OpenFill stops in code the moment the task enters a reset/recovery flow (and when a password is rejected) and ends with 'NIE ZROBIONE ... Resetu nie wykonano'."),
                     ["wait_seconds"] = wait()
                 },
                 new[] { "task", "requester", "chat" }, idempotent: false),
@@ -491,6 +492,19 @@ The invoking environment needs an HTTP client capable of GET/PUT; do not paste f
 """,
                 new JsonObject { ["mode"] = Prop("string", "upload or download"), ["file"] = Prop("string", "Simple file name, not a path") },
                 new[] { "mode", "file" }, idempotent: false),
+            ToolDef("openfill_credentials",
+"""
+Returns the account records OpenFill holds (service, owner, login, password, source, created_utc) for a service and, optionally, an owner or login fragment.
+Ask here before ordering a password reset and before asking the user for a password. The password is returned in clear text: use it only for the authorized task and never publish it.
+No browser access and no model invocation. status not_found means OpenFill has no such record.
+""",
+                new JsonObject {
+                    ["service"] = Prop("string", "Service address or domain fragment, for example pracuj.pl"),
+                    ["owner"] = Prop("string", "Optional fragment of the owner (whose account) or of the login"),
+                    ["requester"] = Prop("string", "Your own fixed name, exactly as written in every call: 'Claude Bishop', 'Claude Papa' or 'ChatGPT'."),
+                    ["chat"] = Prop("string", "The fixed name of this chat, the same as in openfill_start_task.")
+                },
+                new[] { "service", "requester", "chat" }, idempotent: true, readOnly: true),
             ToolDef("openfill_page_snapshot",
 """
 Captures the currently loaded DOM of one existing OpenFill task tab without invoking Luna and without navigating.
@@ -674,6 +688,13 @@ Maintenance blocks new tasks; it does NOT itself terminate the application. For 
     }
 
     private static string? Str(JsonObject? a, string key) => a?[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    private static bool Bool(JsonObject? a, string key)
+    {
+        if (a?[key] is not JsonValue v) return false;
+        if (v.TryGetValue<bool>(out var b)) return b;
+        return v.TryGetValue<string>(out var s) && bool.TryParse(s, out var parsed) && parsed;
+    }
 
     private static double? OptionalDouble(JsonObject? a, string key)
     {
@@ -891,7 +912,9 @@ Maintenance blocks new tasks; it does NOT itself terminate the application. For 
                 "openfill_self_chat_move_project" => await RunSelfChatAsync("move_project", req, args, p?["_meta"] as JsonObject),
                 "openfill_start_task" => await _tasks.StartAsync(Str(args, "task"), wait, _cts.Token, Str(args, "continue_task_id"), Str(args, "title"), Str(args, "requester"), Str(args, "chat"), Str(args, "idempotency_key"), Str(args, "execution_mode"), Str(args, "start_url"),
                     OptionalDouble(args, "max_cost_usd"), OptionalInt(args, "max_duration_seconds"), OptionalInt(args, "max_idle_seconds"),
-                    Str(args, "page_url"), AccountText(args), Str(args, "expected_result"), Str(args, "scriptdock_unavailable_reason")),
+                    Str(args, "page_url"), AccountText(args), Str(args, "expected_result"), Str(args, "scriptdock_unavailable_reason"),
+                    allowPasswordReset: Bool(args, "allow_password_reset")),
+                "openfill_credentials" => _tasks.Credentials(Str(args, "service"), Str(args, "owner"), Str(args, "requester"), Str(args, "chat")),
                 "openfill_task_status" => await SelfChatStatusAsync(Str(args, "task_id"), wait),
                 "openfill_reply" => await SelfChatReplyAsync(Str(args, "task_id"), Str(args, "answer"), wait),
                 "openfill_cancel_task" => _tasks.Cancel(Str(args, "task_id")),

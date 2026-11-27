@@ -49,6 +49,112 @@ public sealed class ToolRegistry
 
     public RunConclusion? Conclusion { get; private set; }
     private readonly List<TemporaryCredential> _temporaryCredentials = new();
+    private readonly List<AccountRecord> _accountRecords = new();
+
+    /// <summary>Etap 3.4: the task may start a password reset / recovery only when this is true (allow_password_reset in the order). Default false.</summary>
+    public bool AllowPasswordReset { get; set; }
+    /// <summary>Service and login of the task, used only to word the B5 result when a reset is blocked.</summary>
+    public string? ServiceHint { get; set; }
+    public string? LoginHint { get; set; }
+
+    /// <summary>
+    /// Etap 3.4 chokepoint, step 1: before an action. Returns true (and sets Conclusion = B5) when a reset/recovery would be entered.
+    /// Looks at the address (navigate, act_many navigate), the visible text of the element about to be clicked
+    /// (by id from the last get_page), expected_text and the selector.
+    /// </summary>
+    private bool ResetBlockedBeforeAction(string toolName, JsonObject args, out string reason)
+    {
+        reason = "";
+        if (AllowPasswordReset || Conclusion is not null) return false;
+        string? hit = null;
+        void Probe(JsonObject o, bool clickLike)
+        {
+            hit ??= ResetGuard.CheckUrl(o["url"]?.ToString());
+            if (!clickLike) return;
+            hit ??= ResetGuard.CheckText(o["expected_text"]?.ToString());
+            hit ??= ResetGuard.CheckSelector(o["selector"]?.ToString());
+            var id = o["id"]?.ToString();
+            if (!string.IsNullOrWhiteSpace(id) && _lastPage is not null)
+                foreach (var t in ElementTexts(_lastPage.Raw, id!)) { hit ??= ResetGuard.CheckText(t) ?? ResetGuard.CheckUrl(t); }
+        }
+        switch (toolName)
+        {
+            case "navigate": Probe(args, false); break;
+            case "act":
+                if ((args["action"]?.ToString() ?? "") is "click" or "realClick" or "pressEnter") Probe(args, true);
+                break;
+            case "act_locator":
+                if ((args["action"]?.ToString() ?? "").Equals("click", StringComparison.OrdinalIgnoreCase)) Probe(args, true);
+                break;
+            case "act_many":
+                if (args["steps"] is JsonArray steps)
+                    foreach (var s in steps.OfType<JsonObject>())
+                    {
+                        var a = (s["action"]?.ToString() ?? "").ToLowerInvariant();
+                        if (a == "navigate") Probe(s, false);
+                        else if (a is "click" or "pressenter") Probe(s, true);
+                    }
+                break;
+        }
+        if (hit is null) return false;
+        reason = hit;
+        return true;
+    }
+
+    /// <summary>Strings (text, label, title, href...) of the page element with this id, from the last get_page model.</summary>
+    private static IEnumerable<string> ElementTexts(JsonNode? node, string id)
+    {
+        var found = new List<string>();
+        void Walk(JsonNode? n)
+        {
+            if (n is JsonObject o)
+            {
+                if (o["id"] is JsonValue v && v.ToString() == id)
+                {
+                    foreach (var kv in o)
+                        if (kv.Key != "id" && kv.Value is JsonValue sv && sv.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) && s.Length <= 400)
+                            found.Add(s);
+                }
+                foreach (var kv in o) Walk(kv.Value);
+            }
+            else if (n is JsonArray arr) foreach (var x in arr) Walk(x);
+        }
+        Walk(node);
+        return found;
+    }
+
+    /// <summary>Etap 3.4 chokepoint, step 2: after an action the page must not be a reset / recovery page.</summary>
+    private async Task<string?> ResetPageReachedAsync(CancellationToken ct)
+    {
+        if (AllowPasswordReset || Conclusion is not null) return null;
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(3));
+            return ResetGuard.CheckUrl(await _browser.CurrentUrlAsync(cts.Token));
+        }
+        catch { return null; }
+    }
+
+    private async Task<ToolResult> BlockResetAsync(string reason, CancellationToken ct)
+    {
+        var service = ServiceHint;
+        if (string.IsNullOrWhiteSpace(service)) service = await CurrentDomainAsync(ct);
+        var summary = ResetGuard.Summary(service, LoginHint);
+        Conclusion = new RunConclusion("failed", summary, null, FinishReason: ResetGuard.FinishReason);
+        _log.Write("agent", "password_reset_blocked", "Password reset or recovery blocked by code (allow_password_reset is false)",
+            new { reason, service, runId = _log.CurrentRunId }, status: "warn");
+        return ToolResult.Error("PASSWORD_RESET_BLOCKED: this task may not reset or recover a password (allow_password_reset is false). The task is ending now as 'not done: password rejected, no reset performed'. Do not continue.");
+    }
+
+    private Func<JsonObject, CancellationToken, Task<ToolResult>> GuardReset(string toolName, Func<JsonObject, CancellationToken, Task<ToolResult>> inner)
+        => async (args, ct) =>
+        {
+            if (ResetBlockedBeforeAction(toolName, args, out var pre)) return await BlockResetAsync(pre, ct);
+            var result = await inner(args, ct);
+            if (await ResetPageReachedAsync(ct) is { } post) return await BlockResetAsync(post, ct);
+            return result;
+        };
 
     /// <summary>Asks the person (or the controlling model, for MCP tasks) a question outside the ask_user tool, e.g. whether to go on after the step limit.</summary>
     public Task<string> AskUserAsync(string question, IReadOnlyList<string>? options, CancellationToken ct) => _ui.AskAsync(question, options, ct);
@@ -228,6 +334,7 @@ public sealed class ToolRegistry
     public List<Tool> Build()
     {
         _temporaryCredentials.Clear();
+        _accountRecords.Clear();
         var tools = new List<Tool>();
         var whatsapp = new WhatsAppBrowser(_browser);
         // D03: one local DOM read for many Airbnb calendar dates, no price mutation.
@@ -2197,28 +2304,57 @@ public sealed class ToolRegistry
             }
         });
 
-        tools.Add(new Tool
+        // Etap 3: one store, one full record. save_temporary_password stays as an alias of save_account_record (source created).
+        ToolResult SaveRecord(string service, string owner, string login, string password, string source)
         {
-            Name = "save_temporary_password",
-            Description = "REQUIRED before finish whenever you generate a new account password. Store the exact temporary password under the current Windows user in encrypted Windows Credential Manager. Pass service, login and the password. This tool never echoes the password. Verify the saved result, then include the exact temporary password in the final summary for delivery to the authorized calling model and user, together with 'change immediately'.",
-            Parameters = Schema(Obj(
-                ("service", Str("Website or service name")),
-                ("login", Str("Account login or email")),
-                ("password", Str("Exact newly generated temporary password"))), "service", "login", "password"),
-            Handler = (args, ct) =>
+            var (saved, message) = TemporaryCredentialVault.Save(service, login, password, owner, source);
+            // Carry the record in a structured MCP result even if the model omits it from the summary.
+            if (!string.IsNullOrWhiteSpace(service) && !string.IsNullOrWhiteSpace(login) && !string.IsNullOrEmpty(password))
             {
-                var service = args["service"]?.GetValue<string>() ?? "";
-                var login = args["login"]?.GetValue<string>() ?? "";
-                var password = args["password"]?.GetValue<string>() ?? "";
-                var (saved, message) = TemporaryCredentialVault.Save(service, login, password);
-                // Carry the password in a structured MCP result even if the model omits it from the summary.
-                if (!string.IsNullOrWhiteSpace(service) && !string.IsNullOrWhiteSpace(login) && !string.IsNullOrEmpty(password))
+                var record = new AccountRecord(service.Trim(), owner.Trim(), login.Trim(), password, source, AccountRecord.NowUtc());
+                _accountRecords.RemoveAll(r => r.Service == record.Service && r.Login == record.Login);
+                _accountRecords.Add(record);
+                if (source is "created" or "reset")
                 {
                     _temporaryCredentials.RemoveAll(c => c.Service == service && c.Login == login);
                     _temporaryCredentials.Add(new TemporaryCredential(service, login, password, saved));
                 }
-                return Task.FromResult(new ToolResult(message + (saved ? " IMPORTANT: Keep a permanent record of this temporary password in your selected password safe, change it immediately, and update that record after the change." : " WARNING: Password storage failed, do not claim it is saved."), saved));
             }
+            return new ToolResult(message + (saved
+                ? " The record (service, owner, login, password, source) is in the one OpenFill account store and will be returned in the task result as account_record. Do not write the password anywhere else; mention in the summary only that the record was saved."
+                : " WARNING: the record could not be stored, do not claim it is saved."), saved);
+        }
+        tools.Add(new Tool
+        {
+            Name = "save_account_record",
+            Description = "REQUIRED after you create an account, change or reset a password (only when the task ordered it), or obtain a password typed by the person in the OpenFill window. Stores the FULL account record in the one OpenFill account store (encrypted Windows Credential Manager) and adds it to the task result as account_record. This tool never echoes the password.",
+            Parameters = Schema(Obj(
+                ("service", Str("Website address or domain the account belongs to, e.g. pracuj.pl")),
+                ("owner", Str("Whose account and for what, e.g. 'Hanna Kharkovenko, job applications'")),
+                ("login", Str("Account login or email")),
+                ("password", Str("Exact password")),
+                ("source", Obj(("type", "string"), ("enum", new JsonArray("created", "reset", "human_login"))))),
+                "service", "login", "password", "source"),
+            Handler = (args, ct) =>
+            {
+                var source = args["source"]?.GetValue<string>() ?? "";
+                if (source is not ("created" or "reset" or "task_text" or "human_login"))
+                    return Task.FromResult(ToolResult.Error("source must be one of: created, reset, task_text, human_login"));
+                return Task.FromResult(SaveRecord(args["service"]?.GetValue<string>() ?? "", args["owner"]?.GetValue<string>() ?? "",
+                    args["login"]?.GetValue<string>() ?? "", args["password"]?.GetValue<string>() ?? "", source));
+            }
+        });
+        tools.Add(new Tool
+        {
+            Name = "save_temporary_password",
+            Description = "Alias of save_account_record with source=created, kept for older prompts. Use save_account_record. Stores the new account password as a full record in the one OpenFill account store. This tool never echoes the password.",
+            Parameters = Schema(Obj(
+                ("service", Str("Website address or domain")),
+                ("login", Str("Account login or email")),
+                ("password", Str("Exact newly generated password")),
+                ("owner", Str("Optional: whose account and for what"))), "service", "login", "password"),
+            Handler = (args, ct) => Task.FromResult(SaveRecord(args["service"]?.GetValue<string>() ?? "", args["owner"]?.GetValue<string>() ?? "",
+                args["login"]?.GetValue<string>() ?? "", args["password"]?.GetValue<string>() ?? "", "created"))
         });
 
         tools.Add(new Tool
@@ -2260,10 +2396,10 @@ public sealed class ToolRegistry
         tools.Add(new Tool
         {
             Name = "finish",
-            Description = "Finishes the complete delegated objective. Give status (success|partial|failed) and a factual summary in the language of the task. Include all requested data in full, the account used, actions completed, outcome verification, and any unresolved blockers. Do not claim success without verification. If you created an account using a generated temporary password, first call save_temporary_password to store it in Windows Credential Manager; report the exact temporary password, account identifier, vault-save outcome, whether the browser saved it (only if verified), and that it must be changed immediately. Transmit existing credentials when necessary for the authorized task; do not share them with unrelated parties. When you registered or accepted terms, say which consents you accepted (terms of service, necessary ones) and which optional or marketing consents you declined.",
+            Description = "Finishes the complete delegated objective. Give status (success|partial|failed) and a factual summary in the language of the task. Include all requested data in full, the account used, actions completed, outcome verification, and any unresolved blockers. Do not claim success without verification. If you created an account or changed a password, first call save_account_record (service, owner, login, password, source); the record is returned to the task giver in the result field account_record, so in the summary give the service, owner, login, the vault-save outcome, whether the browser saved it (only if verified) and the accepted consents. Transmit existing credentials when necessary for the authorized task; do not share them with unrelated parties. When you registered or accepted terms, say which consents you accepted (terms of service, necessary ones) and which optional or marketing consents you declined.",
             Parameters = Schema(Obj(
                 ("status", Obj(("type", "string"), ("enum", new JsonArray("success", "partial", "failed")))),
-                ("summary", Str("Complete outcome report in the task's language, without an arbitrary sentence limit. Include ALL requested lists, values, texts and table data; the task giver sees this summary, not intermediate tools. For a new account with a generated temporary password include the exact password, account/login, verified save status and immediate-change notice.")),
+                ("summary", Str("Complete outcome report in the task's language, without an arbitrary sentence limit. Include ALL requested lists, values, texts and table data; the task giver sees this summary, not intermediate tools. For a new account or changed password give service, owner, login and the verified save status; the password itself travels in account_record, not in the summary.")),
                 ("site_knowledge", Str("optional: knowledge about the site to save in the note"))),
                 "status", "summary"),
             Handler = (args, ct) =>
@@ -2272,11 +2408,20 @@ public sealed class ToolRegistry
                     args["status"]?.GetValue<string>() ?? "partial",
                     args["summary"]?.GetValue<string>() ?? "",
                     args["site_knowledge"]?.GetValue<string>(),
-                    _temporaryCredentials.ToArray());
+                    _temporaryCredentials.ToArray(),
+                    AccountRecords: _accountRecords.ToArray());
                 return Task.FromResult(ToolResult.Text("Finished."));
             }
         });
 
+        // Etap 3.4: code chokepoint for password reset / recovery on every tool that can move the browser or click.
+        foreach (var guarded in new[] { "navigate", "act", "act_many", "act_locator", "run_js" })
+        {
+            var index = tools.FindIndex(t => t.Name == guarded);
+            if (index < 0) continue;
+            var original = tools[index];
+            tools[index] = new Tool { Name = original.Name, Description = original.Description, Parameters = original.Parameters, Handler = GuardReset(guarded, original.Handler) };
+        }
         return tools;
     }
 
@@ -2288,7 +2433,7 @@ public sealed class ToolRegistry
 }
 
 public sealed record TemporaryCredential(string Service, string Login, string Password, bool VaultSaved);
-public sealed record RunConclusion(string Status, string Summary, string? SiteKnowledge, IReadOnlyList<TemporaryCredential>? TemporaryCredentials = null, string? FinishReason = null);
+public sealed record RunConclusion(string Status, string Summary, string? SiteKnowledge, IReadOnlyList<TemporaryCredential>? TemporaryCredentials = null, string? FinishReason = null, IReadOnlyList<AccountRecord>? AccountRecords = null);
 
 /// <summary>Where files are exchanged with the calling model (the shared folder) and where the browser saves downloads.</summary>
 public sealed record SharedFiles(string SharedDir, string DownloadsDir);

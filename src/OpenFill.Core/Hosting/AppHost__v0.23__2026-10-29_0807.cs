@@ -952,7 +952,7 @@ public sealed class AppHost : IUserInteraction, IRunHost, IAsyncDisposable
                     new { taskKey = st.Key, mode = options.ExecutionMode,
                           startHost = new Uri(options.StartUrl).Host });
             }
-            result = await run.FillAsync(prompt, ct, options?.Verified, options?.ExecutionMode, options?.Safety, () => st.State == "waiting");
+            result = await run.FillAsync(prompt, ct, options?.Verified, options?.ExecutionMode, options?.Safety, () => st.State == "waiting", options?.AllowPasswordReset ?? false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

@@ -58,7 +58,7 @@ public sealed class TaskRun
 
     /// <summary>Runs the task: the model loop until it finishes, is stopped or hits a limit.</summary>
     public async Task<RunConclusion> FillAsync(string task, CancellationToken ct = default, Func<VerifiedAction, int>? verified = null, string? executionMode = null,
-        TaskSafetyLimits? safety = null, Func<bool>? isWaitingForHuman = null)
+        TaskSafetyLimits? safety = null, Func<bool>? isWaitingForHuman = null, bool allowPasswordReset = false)
     {
         using var controlled = CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var watchdogStop = new CancellationTokenSource();
@@ -102,6 +102,10 @@ public sealed class TaskRun
             };
             var registry = new ToolRegistry(Browser, Log, config, limiter, notes, _ui, gaps, _s.Costs,
                 new SharedFiles(paths.SharedFor(config.SharedFolder), paths.Downloads), _gate, trackedVerification);
+            // Etap 3.4: reset / recovery of a password only on an explicit order; the code chokepoint is in ToolRegistry.
+            registry.AllowPasswordReset = allowPasswordReset;
+            registry.ServiceHint = ResetHints.ServiceOf(task);
+            registry.LoginHint = ResetHints.LoginOf(task);
             runner = new AgentRunner(_model, registry, config, Log, _s.Costs, Meter, _gate);
             runner.MaxTaskCostUsd = safety?.MaxCostUsd;
             runner.ToolResultObserver = (name, ok, output) => goalMeter?.RecordToolResult(name, ok, output);

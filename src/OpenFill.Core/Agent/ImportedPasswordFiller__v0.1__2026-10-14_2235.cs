@@ -14,7 +14,7 @@ internal static class ImportedPasswordFiller
         var accounts = ImportedCredentialVault.ListForDomain(query);
         var array = new JsonArray();
         foreach (var account in accounts)
-            array.Add(new JsonObject { ["origin"] = account.Origin, ["login"] = account.Login, ["realm"] = account.Realm, ["source_id"] = account.SourceId, ["created_ms"] = account.CreatedMillis, ["last_used_ms"] = account.LastUsedMillis, ["changed_ms"] = account.ChangedMillis });
+            array.Add(new JsonObject { ["origin"] = account.Origin, ["login"] = account.Login, ["realm"] = account.Realm, ["source_id"] = account.SourceId, ["created_ms"] = account.CreatedMillis, ["last_used_ms"] = account.LastUsedMillis, ["changed_ms"] = account.ChangedMillis, ["owner"] = account.Owner, ["source"] = account.Source });
 
         return ToolResult.Text(new JsonObject
         {
