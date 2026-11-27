@@ -1,0 +1,227 @@
+{
+    "meta":  {
+                 "script":  "openfill_metrics v1.0",
+                 "author":  "Claude Bishop",
+                 "label":  "przed",
+                 "generatedUtc":  "2026-11-27T17:23:37.6595051Z",
+                 "tasksDir":  "C:\\Users\\pboru\\OpenFill\\data\\stable\\tasks",
+                 "files":  4307,
+                 "parseErrors":  0,
+                 "firstCreatedUtc":  "2026-10-05T13:55:31.7264328+02:00",
+                 "lastCreatedUtc":  "2026-11-27T16:54:24.4147768+01:00"
+             },
+    "totalTasks":  4307,
+    "status":  {
+                   "done":  3663,
+                   "failed":  238,
+                   "cancelled":  203,
+                   "interrupted":  108,
+                   "expired":  33,
+                   "stopped_by_user":  32,
+                   "running":  23,
+                   "blocked":  6,
+                   "(brak)":  1
+               },
+    "outcome":  {
+                    "success":  2141,
+                    "partial":  1630,
+                    "failed":  246,
+                    "stopped":  148,
+                    "cancelled":  74,
+                    "not_started":  33,
+                    "(brak)":  29,
+                    "blocked":  6
+                },
+    "partialCount":  1630,
+    "partialShare":  0.3785,
+    "partialWithoutEffectHeuristic":  519,
+    "steps":  {
+                  "n":  4270,
+                  "mean":  33.17,
+                  "median":  15,
+                  "p50":  15,
+                  "p90":  86,
+                  "p99":  245,
+                  "max":  540
+              },
+    "durationSeconds":  {
+                            "n":  4306,
+                            "mean":  323.97,
+                            "median":  115.8,
+                            "p50":  115.8,
+                            "p90":  607.8,
+                            "p99":  1801.8,
+                            "max":  134013.8
+                        },
+    "costUsd":  {
+                    "n":  4051,
+                    "mean":  0.02,
+                    "median":  0.0058,
+                    "p50":  0.0058,
+                    "p90":  0.0389,
+                    "p99":  0.1812,
+                    "max":  1.0197
+                },
+    "stopReason":  {
+                       "(brak)":  1690,
+                       "model_finish":  1309,
+                       "model_partial":  946,
+                       "requester_cancel":  76,
+                       "upgrade_interrupted":  68,
+                       "max_duration_seconds":  62,
+                       "model_or_runtime_error":  46,
+                       "queue_timeout_30m":  33,
+                       "stalled_no_progress":  24,
+                       "model_api_error":  20,
+                       "user_stop":  9,
+                       "timeout":  8,
+                       "crash_interrupted":  7,
+                       "model_network_error":  6,
+                       "model_blocked":  2,
+                       "max_cost_usd":  1
+                   },
+    "top15BySteps":  [
+                         {
+                             "id":  "OF-20261029-1551-1303",
+                             "steps":  540,
+                             "status":  "done",
+                             "outcome":  "partial",
+                             "stop":  null,
+                             "cost":  0.1775,
+                             "goal":  ""
+                         },
+                         {
+                             "id":  "OF-20261029-1717-e03c",
+                             "steps":  540,
+                             "status":  "done",
+                             "outcome":  "partial",
+                             "stop":  null,
+                             "cost":  0.1517,
+                             "goal":  ""
+                         },
+                         {
+                             "id":  "OF-20261028-1304-2e94",
+                             "steps":  534,
+                             "status":  "done",
+                             "outcome":  "success",
+                             "stop":  null,
+                             "cost":  0.1603,
+                             "goal":  ""
+                         },
+                         {
+                             "id":  "OF-20261026-2305-0c07",
+                             "steps":  491,
+                             "status":  "done",
+                             "outcome":  "success",
+                             "stop":  null,
+                             "cost":  0.132,
+                             "goal":  ""
+                         },
+                         {
+                             "id":  "OF-20261109-0917-efd5",
+                             "steps":  490,
+                             "status":  "failed",
+                             "outcome":  "failed",
+                             "stop":  "timeout",
+                             "cost":  0.2252,
+                             "goal":  "W panelu https://dativio.pl/ na koncie posko666@gmail.com i firmie Maluch Online TEST wyko"
+                         },
+                         {
+                             "id":  "OF-20261124-0514-0d76",
+                             "steps":  450,
+                             "status":  "done",
+                             "outcome":  "partial",
+                             "stop":  "model_partial",
+                             "cost":  0.2167,
+                             "goal":  "W Meta Business Suite strony Facebook „Skakanka - Centrum Terapii” zaplanuj 7 rolek (po je"
+                         },
+                         {
+                             "id":  "OF-20261029-1747-bd4e",
+                             "steps":  441,
+                             "status":  "done",
+                             "outcome":  "success",
+                             "stop":  null,
+                             "cost":  0.1289,
+                             "goal":  ""
+                         },
+                         {
+                             "id":  "OF-20261030-1453-7089",
+                             "steps":  414,
+                             "status":  "failed",
+                             "outcome":  "failed",
+                             "stop":  null,
+                             "cost":  0.2285,
+                             "goal":  ""
+                         },
+                         {
+                             "id":  "OF-20261108-1042-8ac3",
+                             "steps":  410,
+                             "status":  "cancelled",
+                             "outcome":  "cancelled",
+                             "stop":  "requester_cancel",
+                             "cost":  0.2054,
+                             "goal":  "Przywróć zawieszone i oznaczone jako zamknięte na stałe wizytówki Google Business Profile "
+                         },
+                         {
+                             "id":  "OF-20261124-0458-5877",
+                             "steps":  404,
+                             "status":  "done",
+                             "outcome":  "success",
+                             "stop":  "model_finish",
+                             "cost":  0.2232,
+                             "goal":  "W YouTube Studio kanału Skakanka (centrum-skakanka) zaplanuj 7 Shortsów (po jednym na dzie"
+                         },
+                         {
+                             "id":  "OF-20261029-1119-11bf",
+                             "steps":  399,
+                             "status":  "done",
+                             "outcome":  "partial",
+                             "stop":  null,
+                             "cost":  0.1046,
+                             "goal":  ""
+                         },
+                         {
+                             "id":  "OF-20261029-1057-f361",
+                             "steps":  392,
+                             "status":  "cancelled",
+                             "outcome":  "stopped",
+                             "stop":  null,
+                             "cost":  0.12,
+                             "goal":  ""
+                         },
+                         {
+                             "id":  "OF-20261106-1744-f5e6",
+                             "steps":  376,
+                             "status":  "failed",
+                             "outcome":  "failed",
+                             "stop":  "timeout",
+                             "cost":  0.1545,
+                             "goal":  ""
+                         },
+                         {
+                             "id":  "OF-20261026-2140-8f74",
+                             "steps":  374,
+                             "status":  "done",
+                             "outcome":  "success",
+                             "stop":  null,
+                             "cost":  0.0977,
+                             "goal":  ""
+                         },
+                         {
+                             "id":  "OF-20261027-1444-a110",
+                             "steps":  361,
+                             "status":  "failed",
+                             "outcome":  "failed",
+                             "stop":  null,
+                             "cost":  0.1199,
+                             "goal":  ""
+                         }
+                     ],
+    "scriptDockAreasLast14d":  {
+                                   "linkedin":  469,
+                                   "whatsapp":  9,
+                                   "airbnb":  8,
+                                   "chatgpt_send":  265,
+                                   "any_area":  750
+                               }
+}
