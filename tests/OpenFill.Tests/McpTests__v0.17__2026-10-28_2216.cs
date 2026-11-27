@@ -183,7 +183,9 @@ public static class McpTests
             T.Eq("no active work", 0, m.ShortInfo()["working"]!.AsArray().Count);
             var started = await m.StartAsync("SLOW sample job", 0, default, requester: "ChatGPT", chat: "Status");
             var small = m.ShortInfo();
-            T.Eq("status contains only working", 1, small.Count);
+            T.Eq("status contains only version, build and working", 3, small.Count);
+            T.Eq("status shows version", OpenFill.Core.BuildInfo.Version, small["version"]?.GetValue<string>());
+            T.Check("status shows build date and time", (small["build"]?.GetValue<string>() ?? "").Contains("build"));
             T.Eq("one active job", 1, small["working"]!.AsArray().Count);
             T.Eq("correct caller", "ChatGPT · Status", small["working"]![0]?["who"]?.GetValue<string>());
             T.Eq("correct website", "example.org", small["working"]![0]?["site"]?.GetValue<string>());
@@ -742,7 +744,10 @@ public static class McpTests
             T.Check("initialize reports the server version", init["result"]?["serverInfo"]?["version"]?.GetValue<string>() == OpenFill.Core.BuildInfo.Version);
             var ver = await Rpc("""{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"openfill_info","arguments":{}}}""");
             var verBody = System.Text.Json.Nodes.JsonNode.Parse(ver["result"]!["content"]![0]!["text"]!.GetValue<string>())!.AsObject();
-            T.Eq("info tool returns only working", 1, verBody.Count);
+            T.Eq("info tool returns only version, build and working", 3, verBody.Count);
+            T.Eq("info tool shows version", OpenFill.Core.BuildInfo.Version, verBody["version"]?.GetValue<string>());
+            T.Check("initialize shows build date and time", !string.IsNullOrEmpty(init["result"]?["serverInfo"]?["build"]?.GetValue<string>()));
+            T.Check("initialize carries the Appendix A server instructions", (init["result"]?["instructions"]?.GetValue<string>() ?? "").StartsWith("OpenFill: jak zlecać") && !(init["result"]?["instructions"]?.GetValue<string>() ?? "").Contains("result-oriented"));
             T.Eq("info tool has no jobs initially", 0, verBody["working"]!.AsArray().Count);
             T.Check("info omits diagnostics and history", verBody["runtime"] is null && verBody["recent_tasks"] is null && verBody["app"] is null);
 

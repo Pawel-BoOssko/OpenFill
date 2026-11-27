@@ -934,7 +934,7 @@ public sealed class McpTaskManager
                 ["site"] = string.IsNullOrWhiteSpace(site) ? "nieustalona" : site
             });
         }
-        return new JsonObject { ["working"] = working };
+        return new JsonObject { ["version"] = BuildInfo.Version, ["build"] = BuildInfo.Describe(), ["working"] = working };
     }
 
     /// <summary>One answer with everything that helps to find out what is wrong: version, runtime, open and recent tasks, and what the host knows.</summary>
