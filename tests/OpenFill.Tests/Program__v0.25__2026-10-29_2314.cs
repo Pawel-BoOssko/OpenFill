@@ -1131,8 +1131,9 @@ await AddressHistoryTests.RunAsync();
 await DefaultsTests.RunAsync();
 await SharedTests.RunAsync();
 await CapturePipelineTests.RunBrowserAsync(testsite, Page);
-if (args.Contains("mcp-only", StringComparer.OrdinalIgnoreCase)) { await JevGateTests.RunAsync(); await McpTests.RunAsync(); return T.Report(); }
+if (args.Contains("mcp-only", StringComparer.OrdinalIgnoreCase)) { await JevGateTests.RunAsync(); await IntakeGateTests.RunAsync(); await McpTests.RunAsync(); return T.Report(); }
 await JevGateTests.RunAsync();
+await IntakeGateTests.RunAsync();
 await McpTests.RunAsync();
 await FileTransferTests.RunAsync();
 await ParallelTests.RunAsync(testsite, Page);

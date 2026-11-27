@@ -1,0 +1,21 @@
+{
+  "_metadata": "OpenFill scriptdock-areas.json, wersja 1.0, data 2026-11-27 19:00, autor Claude Bishop. Lista obszarow wykonywanych w ScriptDocku. OpenFill niczego w ScriptDocku nie sprawdza; zlecenie z tego obszaru nie startuje przy pierwszym wysylaniu (komunikat B2). Nadpisanie: plik scriptdock-areas.json obok config.json instancji.",
+  "version": "1.0",
+  "areas": [
+    { "name": "LinkedIn", "domains": ["linkedin.com"] },
+    { "name": "WhatsApp", "domains": ["whatsapp.com", "web.whatsapp.com"] },
+    { "name": "Airbnb", "domains": ["airbnb.com", "airbnb.pl"] },
+    {
+      "name": "Wysyłka wiadomości do czatu ChatGPT",
+      "domains": ["chatgpt.com"],
+      "textPatterns": [
+        "wklej",
+        "wpisz\\s+(w|do)\\b",
+        "przycisk\\w*\\s+wy[sś]lij",
+        "wy[sś]lij\\s+(wiadomo|tekst|tre)",
+        "\\bpaste\\b",
+        "\\bsend\\s+(a\\s+)?(the\\s+)?message"
+      ]
+    }
+  ]
+}

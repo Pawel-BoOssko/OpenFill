@@ -22,6 +22,11 @@ public sealed class McpTaskRecord
     public int? MaxIdleSeconds { get; set; }
     /// <summary>Optional stable external request identity for de-duplication.</summary>
     public string? IdempotencyKey { get; set; }
+    /// <summary>Etap 2: intake fields given by the caller (optional in the schema, required by the intake gate).</summary>
+    public string? PageUrl { get; set; }
+    public string? Account { get; set; }
+    public string? ExpectedResult { get; set; }
+    public string? ScriptDockUnavailableReason { get; set; }
     /// <summary>running | needs_input | waiting_for_user | done | failed | blocked | cancelled</summary>
     public string Status { get; set; } = "running";
     /// <summary>Verdict of the inner model: success | partial | failed.</summary>
@@ -77,16 +82,18 @@ public sealed class McpTaskManager
 
     private readonly IRunHost _host;
     private readonly JevGate? _jev;
+    private readonly IntakeGate? _intake;
     private readonly string _dir;
     private readonly TimeSpan _answerTimeout;
     private readonly object _lock = new();
     private readonly Dictionary<string, Live> _open = new();
     private McpTaskRecord? _last;
 
-    public McpTaskManager(IRunHost host, string tasksDir, TimeSpan answerTimeout, JevGate? jev = null)
+    public McpTaskManager(IRunHost host, string tasksDir, TimeSpan answerTimeout, JevGate? jev = null, IntakeGate? intake = null)
     {
         _host = host;
         _jev = jev;
+        _intake = intake;
         _dir = tasksDir;
         _answerTimeout = answerTimeout;
     }
@@ -148,6 +155,25 @@ public sealed class McpTaskManager
         return r;
     }
 
+    /// <summary>Appends the separately given address, account and expected result to the task text (unless the text already contains them).</summary>
+    public static string ComposeTask(string task, string? pageUrl, string? account, string? expectedResult)
+    {
+        var sb = new System.Text.StringBuilder(task);
+        void Add(string label, string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return;
+            value = value.Trim();
+            if (task.Contains(value, StringComparison.OrdinalIgnoreCase)) return;
+            sb.Append("\n").Append(label).Append(": ").Append(value);
+        }
+        var start = sb.Length;
+        Add("Adres strony", pageUrl);
+        Add("Konto", account);
+        Add("Oczekiwany wynik", expectedResult);
+        if (sb.Length > start) sb.Insert(start, "\n");
+        return sb.ToString();
+    }
+
     private static string? CleanWho(string? s)
     {
         s = s?.Replace('·', ' ').Trim();
@@ -157,7 +183,9 @@ public sealed class McpTaskManager
 
     public async Task<JsonObject> StartAsync(string? task, int waitSeconds, CancellationToken ct, string? continueTaskId = null, string? title = null, string? requester = null, string? chat = null, string? idempotencyKey = null,
         string? executionMode = null, string? startUrl = null,
-        double? maxCostUsd = null, int? maxDurationSeconds = null, int? maxIdleSeconds = null)
+        double? maxCostUsd = null, int? maxDurationSeconds = null, int? maxIdleSeconds = null,
+        string? pageUrl = null, string? account = null, string? expectedResult = null, string? scriptDockUnavailableReason = null,
+        bool skipIntake = false)
     {
         task ??= "";
         var defaults = LunaTaskGuardProfile.Defaults(task);
@@ -203,12 +231,27 @@ public sealed class McpTaskManager
                 ["next_step"] = "Refresh the tool definitions if requester and chat are not in your openfill_start_task, then call openfill_start_task again with requester and chat."
             };
         who = who + " · " + chatName;
+        // Etap 2 intake gate (code rules, no model): ScriptDock areas (B2) and completeness (B1). Before JEV and before any side effect.
+        // Tasks started by OpenFill itself (self-chat steering) skip it; a manager built without a gate is unchanged (tests).
+        // A continuation (continue_task_id) inherits the address, account and goal of the earlier task, so it is not re-checked for them.
+        if (_intake is not null && !skipIntake && string.IsNullOrWhiteSpace(continueTaskId))
+        {
+            var intake = _intake.Review(new IntakeRequest(task, pageUrl, account, expectedResult, scriptDockUnavailableReason, idempotencyKey?.Trim(), who));
+            if (!intake.CanStart) return intake.ToMcpResult(requester ?? "", chat ?? "");
+        }
+        // Facts given in the separate fields are handed to Luna together with the text.
+        task = ComposeTask(task, pageUrl, account, expectedResult);
         // Assess every new chat command before task records, browser activity or side effects.
         // Until a genuine scorer and prompt are configured, _jev is null and LIVE is unchanged.
         if (_jev is not null)
         {
             var decision = await _jev.ReviewAsync(task, ct).ConfigureAwait(false);
-            if (!decision.CanStart) return decision.ToMcpResult(requester ?? "", chat ?? "");
+            if (!decision.CanStart)
+            {
+                if (decision.Status == JevGate.VagueStatus) _intake?.LogRefusal("JEV_reject_vague", task, who);
+                else _intake?.LogRefusal("JEV_" + decision.Status, task, who);
+                return decision.ToMcpResult(requester ?? "", chat ?? "");
+            }
         }
         if (idempotencyKey is not null)
         {
@@ -295,6 +338,10 @@ public sealed class McpTaskManager
                 MaxDurationSeconds = maxDurationSeconds,
                 MaxIdleSeconds = effectiveIdleSeconds,
                 IdempotencyKey = idempotencyKey,
+                PageUrl = string.IsNullOrWhiteSpace(pageUrl) ? null : pageUrl.Trim(),
+                Account = string.IsNullOrWhiteSpace(account) ? null : account.Trim(),
+                ExpectedResult = string.IsNullOrWhiteSpace(expectedResult) ? null : expectedResult.Trim(),
+                ScriptDockUnavailableReason = string.IsNullOrWhiteSpace(scriptDockUnavailableReason) ? null : scriptDockUnavailableReason.Trim(),
                 Status = "running",
                 ContinuedFrom = prior?.Id,
                 BusinessGoalId = goalPrior?.BusinessGoalId ?? goalPrior?.Id,

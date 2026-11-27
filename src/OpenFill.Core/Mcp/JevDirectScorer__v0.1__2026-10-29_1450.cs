@@ -36,7 +36,11 @@ public sealed class JevDirectScorer : IJevScorer, IJevMessageInspector
         _localKey = localKey ?? throw new ArgumentNullException(nameof(localKey));
         _inbound = ReadPrompt("OpenFill.Assets.jev_inbound.json", "client_meddling");
         _outbound = ReadPrompt("OpenFill.Assets.jev_outbound.json", "ai_directed_instructions");
+        try { _vague = ReadPrompt("OpenFill.Assets.jev_vague.json", JevGate.VagueKey); }
+        catch { _vague = null; }
     }
+
+    private readonly JsonNode? _vague;
 
     private static JsonNode ReadPrompt(string resource, string question)
     {
@@ -51,8 +55,20 @@ public sealed class JevDirectScorer : IJevScorer, IJevMessageInspector
 
     public async Task<IReadOnlyDictionary<string, double>> ScoreAsync(string taskText, CancellationToken ct)
     {
+        // Etap 2: the second question (vague_task) is a separate request so that a problem with it can never disable
+        // the meddling check. Any failure of the vague question simply leaves it out (fail-open).
+        var vagueTask = _vague is null ? null : VagueOrNullAsync(taskText, ct);
         double p = await DecideAsync("polecenie", taskText, _inbound, "client_meddling", ct);
-        return new Dictionary<string,double> { ["client_meddling"] = p };
+        var result = new Dictionary<string,double> { ["client_meddling"] = p };
+        if (vagueTask is not null && await vagueTask.ConfigureAwait(false) is { } v) result[JevGate.VagueKey] = v;
+        return result;
+    }
+
+    private async Task<double?> VagueOrNullAsync(string taskText, CancellationToken ct)
+    {
+        try { return await DecideAsync("polecenie", taskText, _vague!, JevGate.VagueKey, ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch { return null; }
     }
 
     public Task<double> InspectAsync(string message, CancellationToken ct) =>

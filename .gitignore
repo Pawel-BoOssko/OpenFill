@@ -5,7 +5,8 @@ obj/
 .vs/
 dist/
 # Runtime state and local recovery material
-/data/
+/data/*
+!/data/scriptdock-areas.json
 /release-staging/
 /releases/
 **/EBWebView/

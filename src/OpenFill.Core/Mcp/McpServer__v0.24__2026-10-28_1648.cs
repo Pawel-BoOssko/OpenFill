@@ -353,6 +353,16 @@ Good task: "Go to https://xyz.com/ogloszenie123 (account: xyz.com, Pawel Boruta-
 
 Bad task: "Log in to xyz.com and raise the prices of my listings by 10%." (no address, no values, several operations, exploration)
 
+### INCOMPLETE TASKS ARE REJECTED, NOTHING STARTS
+
+OpenFill checks every new task before it starts anything. Pass the facts in the fields page_url, account and expected_result (or put the address in the text):
+- no page address (page_url or a full address in the text) -> rejected;
+- no expected_result (what must come back, how to tell it is done) -> rejected;
+- no account when the page needs signing in -> rejected;
+- a change given only as a relative amount ("by 35%") or several operations in one task -> rejected.
+A rejection (status rejected_incomplete or rejected_vague) lists exactly what is missing and gives one correct example; nothing was started, so just correct the task and send it again. Button names, click order and waiting times in seconds are welcome and never a reason to reject; only "just in case" prohibitions and instructions for obstacles are (rejected_rewrite_needed).
+A task in a ScriptDock area (LinkedIn, WhatsApp, Airbnb, sending a message to a ChatGPT chat) is refused the first time (status rejected_scriptdock). If ScriptDock cannot do it, send the same task again with scriptdock_unavailable_reason (or the sentence "ScriptDock nie moze: <reason>" in the text) and it is executed. OpenFill never checks what ScriptDock has.
+
 State whether OpenFill may save and submit or is read-only. State exactly which values must be in the final summary; the task giver does not see intermediate browser results.
 
 ### ACCOUNTS AND PASSWORDS
@@ -381,7 +391,7 @@ OpenFill monitors its own execution cost. Expensive tasks may return a warning o
 
 ### RESULT AND STATUS HANDLING
 
-Returns a task_id and a status: running, needs_input, waiting_for_user, done, failed, blocked, busy, domain_busy, or needs_identity (requester or chat missing: nothing was started; refresh the tool definitions and call again with both fields).
+Returns a task_id and a status: running, needs_input, waiting_for_user, done, failed, blocked, busy, domain_busy, needs_identity (requester or chat missing: nothing was started; refresh the tool definitions and call again with both fields), or a rejection with nothing started: rejected_incomplete (list of missing items), rejected_vague (no concrete values or several operations), rejected_scriptdock (ScriptDock area), rejected_rewrite_needed (superfluous "just in case" instructions). Every answer of this tool ends with the field scriptdock_reminder.
 
 While status is running or waiting_for_user, call openfill_task_status with the task_id.
 
@@ -399,6 +409,10 @@ For external applications such as Networking Radar, supply a unique idempotency_
                     ["idempotency_key"] = Prop("string", "Optional stable caller request ID (1-128 ASCII letters, digits, dot, dash, underscore or colon). Reusing it with the same requester/chat and identical task returns the existing task_id, including after restart. Reusing it for different task text returns idempotency_conflict. Recommended for event registrations; distinct users/events need distinct keys."),
                     ["execution_mode"] = Prop("string", "Optional EXPLICIT opt-in: local_plan_v1_draft. One bounded plan from Luna then local same-origin link navigation and draft textbox editing, verified locally; no save/send/submit, no automatic fallback. Requires start_url. Omit for normal tasks."),
                     ["start_url"] = Prop("string", "Required only for execution_mode=local_plan_v1_draft: absolute http(s) URL with no credentials or fragment. The browser navigates there before the one-call local plan."),
+                    ["page_url"] = Prop("string", "The full address of the page to work on (https://...). Optional in the schema, but a task with neither this field nor a full address in the text is rejected (nothing starts)."),
+                    ["account"] = Prop("string", "The account to work as: service, whose, login, for example 'xyz.com, Pawel Boruta-Osko, login pawel@example.com' (a JSON object {service, owner, login} is also accepted). Required when the page needs signing in; otherwise the task is rejected (nothing starts)."),
+                    ["expected_result"] = Prop("string", "What must come back and how to tell it is done, for example 'the price visible after saving'. A task without it is rejected (nothing starts)."),
+                    ["scriptdock_unavailable_reason"] = Prop("string", "Only for re-sending a task that was refused as a ScriptDock area (LinkedIn, WhatsApp, Airbnb, sending to a ChatGPT chat): why ScriptDock cannot do it. With a reason the same task is accepted. OpenFill does not check ScriptDock."),
                     ["max_cost_usd"] = Prop("number", "Optional HARD stop per task in USD, 0.001..50. The current in-flight model request can exceed the cap; no new model/browser action runs after reaching it. Other site cost limits still apply."),
                     ["max_duration_seconds"] = Prop("integer", "Optional wall-clock lifetime of this task, 10..36000 seconds, including waiting and setup. On expiry cancel this task only."),
                     ["max_idle_seconds"] = Prop("integer", "Optional no-progress watchdog, 15..3600 seconds; default 180. Count model steps, not repeated polling; human-input waiting is excluded."),
@@ -765,7 +779,8 @@ Maintenance blocks new tasks; it does NOT itself terminate the application. For 
             taskText, Math.Clamp(Int(args, "wait_seconds", 5), 0, 10), _cts.Token,
             title: "Self chat " + action,
             requester: "OpenFill Self Chat Steering",
-            chat: SelfChatSteering.TaskChatLabel(ctx));
+            chat: SelfChatSteering.TaskChatLabel(ctx),
+            skipIntake: true);
         result["self_chat_operation"] = action;
         result["identity_source"] = ctx.IdentitySource;
         result["verification"] = ctx.IdentitySource == "server_verified_binding" ?
@@ -839,6 +854,24 @@ Maintenance blocks new tasks; it does NOT itself terminate the application. For 
             _pendingSelfChats.TryRemove(id, out _);
     }
 
+    /// <summary>The account field may be text or an object {service, owner|whose, login}; it is passed on as one line of text.</summary>
+    public static string? AccountText(JsonObject? args)
+    {
+        var node = args?["account"];
+        if (node is null) return null;
+        if (node is JsonObject o)
+        {
+            string? Pick(params string[] keys) => keys.Select(k => o[k]?.ToString()).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+            var parts = new List<string>();
+            if (Pick("service", "serwis", "site") is { } s) parts.Add(s);
+            if (Pick("owner", "whose", "czyje", "name") is { } w) parts.Add(w);
+            if (Pick("login", "username", "email") is { } l) parts.Add("login " + l);
+            return parts.Count == 0 ? null : string.Join(", ", parts);
+        }
+        var text = node.ToString();
+        return string.IsNullOrWhiteSpace(text) ? null : text;
+    }
+
     private async Task<JsonObject> CallToolAsync(JsonObject? p, HttpListenerRequest req)
     {
         var name = p?["name"]?.GetValue<string>() ?? "";
@@ -857,7 +890,8 @@ Maintenance blocks new tasks; it does NOT itself terminate the application. For 
                 "openfill_self_chat_archive" => await RunSelfChatAsync("archive", req, args, p?["_meta"] as JsonObject),
                 "openfill_self_chat_move_project" => await RunSelfChatAsync("move_project", req, args, p?["_meta"] as JsonObject),
                 "openfill_start_task" => await _tasks.StartAsync(Str(args, "task"), wait, _cts.Token, Str(args, "continue_task_id"), Str(args, "title"), Str(args, "requester"), Str(args, "chat"), Str(args, "idempotency_key"), Str(args, "execution_mode"), Str(args, "start_url"),
-                    OptionalDouble(args, "max_cost_usd"), OptionalInt(args, "max_duration_seconds"), OptionalInt(args, "max_idle_seconds")),
+                    OptionalDouble(args, "max_cost_usd"), OptionalInt(args, "max_duration_seconds"), OptionalInt(args, "max_idle_seconds"),
+                    Str(args, "page_url"), AccountText(args), Str(args, "expected_result"), Str(args, "scriptdock_unavailable_reason")),
                 "openfill_task_status" => await SelfChatStatusAsync(Str(args, "task_id"), wait),
                 "openfill_reply" => await SelfChatReplyAsync(Str(args, "task_id"), Str(args, "answer"), wait),
                 "openfill_cancel_task" => _tasks.Cancel(Str(args, "task_id")),
@@ -895,6 +929,8 @@ Maintenance blocks new tasks; it does NOT itself terminate the application. For 
                 _ => new JsonObject { ["status"] = "error", ["message"] = "Unknown tool: " + name }
             };
             isError = result["status"]?.GetValue<string>() == "error";
+            // Appendix B3: every answer of openfill_start_task ends with this sentence (last field).
+            if (name == "openfill_start_task") result["scriptdock_reminder"] = IntakeGate.ScriptDockReminder;
         }
         catch (Exception ex)
         {

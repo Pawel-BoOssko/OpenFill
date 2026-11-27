@@ -37,8 +37,14 @@ public sealed class McpService : IAsyncDisposable
         var jevClient = new JevDirectScorer(localJevKey ?? (() => null));
         JevGate? jevGate = new JevGate(jevClient);
         IJevMessageInspector? jevInspector = jevClient;
+        // Etap 2: intake gate. The list of ScriptDock areas is read once, here, from scriptdock-areas.json
+        // (override next to config.json, else the embedded default); every refusal is written to the event log.
+        var areas = ScriptDockAreas.Load(paths.Root);
+        log.Write("mcp", "intake", $"Intake gate on: {areas.Areas.Count} ScriptDock areas from {areas.Source}", status: "info");
+        var intakeGate = new IntakeGate(areas, (rule, excerpt, who) =>
+            log.Write("mcp", "intake_refusal", $"rule={rule}; requester={who}; task=\"{excerpt}\"", status: "warn"));
         var tasks = new McpTaskManager(host, paths.Tasks,
-            TimeSpan.FromMinutes(Math.Max(1, config.CallerAnswerTimeoutMinutes)), jevGate);
+            TimeSpan.FromMinutes(Math.Max(1, config.CallerAnswerTimeoutMinutes)), jevGate, intakeGate);
         var server = new McpServer(tasks, secret, config.McpPort, msg => log.Write("mcp", "request", msg, status: "info"), paths.Screenshots, paths.SharedFor(config.SharedFolder), jevInspector, paths.OperationalDatabase);
         server.Start();
         var path = "/mcp/" + secret;

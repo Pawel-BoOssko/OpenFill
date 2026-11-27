@@ -1,0 +1,13 @@
+{
+  "model": "typesafe/jev-1.13",
+  "questions": {
+    "vague_task": {
+      "type": "choice",
+      "instructions": "The state has one field, polecenie: the full text of a task that a client chat sends to OpenFill, a browser agent (Polish or English). OpenFill is a tool, not an agent: it must receive concrete values and exactly one operation. Concrete details such as button names, menu names, the order of clicks and waiting times in seconds are GOOD and must never count as a problem. Answer yes ONLY if the polecenie has at least one of these defects: (1) the action to perform has no concrete values, for example it only says to raise or lower prices by a percentage, to change something, to update things, to fix or improve a page, to find or check something without saying what exactly to return; (2) it asks for several unrelated or repeated operations in one task, for example many separate items, listings, videos or accounts that should each be a separate task; (3) it asks the agent to explore, search or decide by itself where or what to do instead of naming the page and the thing to change. Answer no if the polecenie describes one operation with concrete values (what to type, select or click, on which page), even when it is long and detailed or specifies the exact order of clicks and waits.",
+      "criteria": {
+        "yes": "The polecenie lacks concrete values for the action, bundles several operations, or asks the agent to explore or decide where and what to do.",
+        "no": "The polecenie describes a single operation with concrete values, possibly with detailed button names, click order and waiting times."
+      }
+    }
+  }
+}
