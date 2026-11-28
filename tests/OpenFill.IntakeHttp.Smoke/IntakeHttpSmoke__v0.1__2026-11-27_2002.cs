@@ -89,6 +89,10 @@ try
     var desc = start?["description"]?.GetValue<string>() ?? "";
     Check("b3", desc.Contains("rejected_incomplete") && desc.Contains("nothing was started") && desc.Contains("rejected_scriptdock"),
         "start_task description states incomplete/ScriptDock tasks are rejected", () => desc.Length > 300 ? desc[..300] : desc);
+    var instructions = init["result"]?["instructions"]?.GetValue<string>() ?? "";
+    var template = instructions.Split('\n').SingleOrDefault(line => line.Contains("<ADRES_CZATU>"))?.Trim();
+    Check("Z31", !string.IsNullOrEmpty(template) && desc.Contains(template, StringComparison.Ordinal),
+        "exact server chat-send template also appears in start_task description");
     var props = start?["inputSchema"]?["properties"] as JsonObject;
     Check("b4", props is not null && props.ContainsKey("page_url") && props.ContainsKey("expected_result") && props.ContainsKey("scriptdock_unavailable_reason"),
         "start_task schema has page_url, expected_result, scriptdock_unavailable_reason", () => Cut(props));

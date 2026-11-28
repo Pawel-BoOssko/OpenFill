@@ -363,6 +363,9 @@ OpenFill checks every new task before it starts anything. Pass the facts in the 
 A rejection (status rejected_incomplete or rejected_vague) lists exactly what is missing and gives one correct example; nothing was started, so just correct the task and send it again. Button names, click order and waiting times in seconds are welcome and never a reason to reject; only "just in case" prohibitions and instructions for obstacles are (rejected_rewrite_needed).
 A task in a ScriptDock area (LinkedIn, WhatsApp, Airbnb, sending a message to a ChatGPT chat) is refused the first time (status rejected_scriptdock). If ScriptDock cannot do it, send the same task again with scriptdock_unavailable_reason (or the sentence "ScriptDock nie moze: <reason>" in the text) and it is executed. OpenFill never checks what ScriptDock has.
 
+For sending a message to a chat through OpenFill when ScriptDock cannot do it, use only this exact task template:
+„Wejdź na stronę czatu: <ADRES_CZATU> i odczekaj 10 s. Jeśli widać przycisk zatrzymaj, naciśnij go i odczekaj 30 s. W okienku wysyłania wklej wiadomość o treści: "<TREŚĆ>". Odczekaj 10 s. Naciśnij przycisk wyślij i odczekaj 20 s. Nie czytaj potwierdzenia, nie czekaj na odpowiedź."
+
 State whether OpenFill may save and submit or is read-only. State exactly which values must be in the final summary; the task giver does not see intermediate browser results.
 
 ### ACCOUNTS AND PASSWORDS
