@@ -1,6 +1,6 @@
 """Configure Telegram Bot API credentials with Windows user DPAPI, no plaintext credential file."""
 import json
-import getpass
+
 import os
 import secrets
 from pathlib import Path
@@ -8,7 +8,7 @@ from windows_dpapi import protect
 state = Path(os.environ["LOCALAPPDATA"]) / "OpenFill"
 state.mkdir(parents=True, exist_ok=True)
 while True:
-    token = getpass.getpass("Telegram bot token: ").strip()
+    token = input("Paste Telegram bot token and press Enter: ").strip()
     if token and ":" in token:
         break
     print("No valid token received. Paste the complete token and press Enter.")
