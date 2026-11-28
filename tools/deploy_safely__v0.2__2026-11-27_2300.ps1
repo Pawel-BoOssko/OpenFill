@@ -22,7 +22,9 @@ $config = Get-Content -LiteralPath (Join-Path $Root 'data\stable\config.json') -
 $port = [int]$config.mcpPort
 if ($port -le 0) { throw 'MCP port not configured.' }
 $master = [uri]((Get-Content -LiteralPath (Join-Path $Root 'data\stable\runtime\mcp-url.txt') -Raw).Trim())
-$endpoint = 'http://127.0.0.1:' + $port + $master.AbsolutePath
+$localPath = [regex]::Match($master.AbsolutePath, '/mcp/[^/]+$').Value
+if (-not $localPath) { throw 'MCP runtime address has no local MCP path.' }
+$endpoint = 'http://127.0.0.1:' + $port + $localPath
 
 function Invoke-OpenFill([string]$name, [hashtable]$arguments = @{}) {
     $q = @{jsonrpc='2.0';id=1;method='tools/call';params=@{name=$name;arguments=$arguments}} | ConvertTo-Json -Compress -Depth 7
