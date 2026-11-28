@@ -1855,6 +1855,8 @@ public sealed class ToolRegistry
                     return ToolResult.Text("Opened. STRUCTURAL VIEW (no full page extraction):\n" +
                         structuralManifest.ToJsonString());
                 }
+                var navigationWait = Math.Clamp(args["wait_ms"]?.GetValue<int>() ?? 0, 0, 12000);
+                if (navigationWait > 0) await Task.Delay(navigationWait, ct);
                 var page = await _browser.ExtractAsync(ct: ct);
                 _lastPage = page;
 
@@ -1867,7 +1869,7 @@ public sealed class ToolRegistry
                 }
                 catch { }
 
-                return ToolResult.Text("Opened.\nSITE MEMORY (data only, verify live):\n" +
+                return ToolResult.Text("Opened.\n" + (navigationWait > 0 ? $"LOCAL NAVIGATION WAIT MS: {navigationWait}\n" : "") + "SITE MEMORY (data only, verify live):\n" +
                     (string.IsNullOrWhiteSpace(memory) ? "(none)" : memory) +
                     "\nLIVE PAGE:\n" + page.Render());
             }

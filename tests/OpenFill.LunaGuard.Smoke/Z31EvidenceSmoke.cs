@@ -21,10 +21,11 @@ public static class Z31EvidenceSmoke
     private static void Wait(Z31SendEvidence e,int ms) => e.Observe("wait",new JsonObject{["ms"]=ms},ToolResult.Text($"Waited {ms} ms."),null,null);
     private static void Act(Z31SendEvidence e,string id,string action,string? value,PageModel page,bool ok = true)
         => e.Observe("act",new JsonObject{["id"]=id,["action"]=action,["value"]=value},new ToolResult(new JsonObject{["id"]=id,["ok"]=ok}.ToJsonString(),ok),page,page);
-    private static Z31SendEvidence Build(bool sendOk=true,string payload=Payload,string url=Url,int finalWait=20000,bool stop=false,bool stopHandled=false,bool duplicate=false,bool postRead=false)
+    private static Z31SendEvidence Build(bool sendOk=true,string payload=Payload,string url=Url,int finalWait=20000,bool stop=false,bool stopHandled=false,bool duplicate=false,bool postRead=false,int navigationWait=0)
     {
         var e=new Z31SendEvidence(Url,Payload);
-        Nav(e);
+        if(navigationWait == 0) Nav(e);
+        else e.Observe("navigate",new JsonObject{["url"]=Url},ToolResult.Text($"Opened.\nLOCAL NAVIGATION WAIT MS: {navigationWait}\nLIVE PAGE:"),null,Page());
         var page=Page(url, "",stop);
         e.Observe("get_page",new JsonObject(),ToolResult.Text("page"),null,page);
         if(stopHandled){Act(e,"stop","click",null,page);Wait(e,15000);Wait(e,15000);page=Page(url,"");}
@@ -42,6 +43,8 @@ public static class Z31EvidenceSmoke
     {
         var partial=new RunConclusion("partial","unverified delivery",null);
         yield return ("Z31 complete UI proof",Build().Complete,true);
+        yield return ("Z31 native navigation wait proof",Build(navigationWait:10000).Complete,true);
+        yield return ("Z31 short native navigation wait rejected",Build(navigationWait:9000).Complete,false);
         yield return ("Z31 partial model classification corrected",Build().Classify(partial).Status=="success",true);
         yield return ("Z31 failure not converted",Build().Classify(partial with{Status="failed"}).Status=="failed",true);
         yield return ("Z31 explicit terminal stop not converted",Build().Classify(partial with{FinishReason="timeout"}).Status=="partial",true);

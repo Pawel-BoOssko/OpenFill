@@ -67,6 +67,11 @@ public sealed class Z31SendEvidence
         {
             if (_navigated || !result.Ok || S(args, "url") != _url) { _invalid = true; return; }
             _navigated = true;
+            // Fixed prefixes produced by navigation code, never by page content.
+            var wait = System.Text.RegularExpressions.Regex.Match(result.Output,
+                @"\AOpened\.\nLOCAL NAVIGATION WAIT MS: (\d+)\n|\AOpened\. COMPACT CURRENT VIEW \(only rendered data, not exhaustive\):\nEXPECTED VIEW: [^\r\n]*; LOCAL WAIT MS: (\d+)\n");
+            if (wait.Success && int.TryParse(wait.Groups[1].Success ? wait.Groups[1].Value : wait.Groups[2].Value, out var waited))
+                _before = Math.Clamp(waited, 0, 12000);
             return;
         }
         if (!_navigated) return;
