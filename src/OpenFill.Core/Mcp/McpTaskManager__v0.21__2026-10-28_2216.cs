@@ -819,6 +819,8 @@ public sealed class McpTaskManager
         rec.Ver++;
         rec.UpdatedUtc = DateTime.UtcNow;
         Save(rec);
+        if (_host is AppHost app && !IsOpen(rec) && rec.StopReason is { } reason && ModelFailureReasons.Contains(reason))
+            app.MobileCards.Notify("model-" + rec.Id, rec.Id, "SATANAMD: model failure: " + reason);
     }
 
     private void Save(McpTaskRecord rec)
