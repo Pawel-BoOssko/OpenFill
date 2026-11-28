@@ -29,6 +29,7 @@ var tests = new (string Name, bool Actual, bool Expected)[]
     ("allow act_many", LunaTaskGuardProfile.IsAllowedOneShotTool("act_many"), true),
     ("allow finish", LunaTaskGuardProfile.IsAllowedOneShotTool("finish"), true)
 };
+tests = tests.Concat(Z31EvidenceSmoke.Cases()).ToArray();
 int passed = 0;
 foreach (var item in tests)
 {

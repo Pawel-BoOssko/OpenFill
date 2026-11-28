@@ -26,6 +26,12 @@ public static class LunaTaskGuardProfile
 
     public static bool IsApprovedChatSend(string? task) => MatchApprovedChatSend(task) is not null;
 
+    public static Z31SendEvidence? CreateSendEvidence(string task)
+    {
+        var m = MatchApprovedChatSend(task);
+        return m is null ? null : new Z31SendEvidence(m.Groups["url"].Value, m.Groups["payload"].Value);
+    }
+
     // Review the browser operation and its metadata, not the contents of the quoted message.
     // The original task is still passed to the agent unchanged. All normal JEV thresholds apply.
     public static string ForJevReview(string task)

@@ -382,7 +382,13 @@ For this one-shot operation, successful execution means the requested text was e
             ? tools.Where(t => ReadOnlyUrlTools.Contains(t.Name)).ToArray()
             : oneShotChatSend ? LunaTaskGuardProfile.SelectOneShotTools(tools)
             : singleHostTools ?? tools.ToArray();
+        var z31 = LunaTaskGuardProfile.CreateSendEvidence(task);
         var toolDefs = new JsonArray(exposedTools.Select(t => (JsonNode)t.ToDefinition()).ToArray());
+        if (z31 is not null)
+        {
+            var finishDef = toolDefs.OfType<JsonObject>().First(x => x["name"]?.ToString() == "finish");
+            finishDef["description"] = "Finish the approved Z-31 UI operation. Success means exact text entered, one successful Send click and requested timed waits. Report that delivery and reply were not checked, as requested. Failed/uncertain actions stay partial or failed.";
+        }
         _toolSchemaChars = toolDefs.ToJsonString().Length;
         _log.Write("agent", "tool_schema_profile",
             "Model tool definitions chosen for task",
@@ -448,7 +454,7 @@ For this one-shot operation, successful execution means the requested text was e
             var request = new JsonObject
             {
                 ["model"] = _config.Model,
-                ["instructions"] = simpleUrlRead ? SimpleReadPrompt : oneShotChatSend ? OneShotChatGptPrompt : SystemPrompt,
+                ["instructions"] = simpleUrlRead ? SimpleReadPrompt : oneShotChatSend ? OneShotChatGptPrompt + (z31 is null ? "" : "\nZ-31 evidence: use navigate with view_mode full, explicit wait ms=10000, then get_page before the first action. If Stop is visible, click once and wait twice 15000 ms, then get_page. Use one act set with the exact message and composer id, wait 10000 ms, then get_page to establish the exact composer value and Send button id. Click Send once using act. Wait 15000 and 5000 ms, without reading the page again. Finish the UI operation, not a delivery check.") : SystemPrompt,
                 ["input"] = input.DeepClone(),
                 ["tools"] = toolDefs.DeepClone(),
                 ["tool_choice"] = "auto",
@@ -552,6 +558,7 @@ For this one-shot operation, successful execution means the requested text was e
                     (name != "read_view" || string.IsNullOrWhiteSpace(argObj["capture_id"]?.ToString())))
                     || fusedNavigationRead;
                 using var cdpReadScope = cdpReadTool ? new CdpReadCallScope() : null;
+                var z31Before = z31 is null ? null : _registry.LastPage;
                 ToolResult result;
                 var repeatBlock = argumentError is null
                     ? _failedCallGuard.Before(name, argObj) : null;
@@ -575,6 +582,7 @@ For this one-shot operation, successful execution means the requested text was e
                     { result = ToolResult.Error($"Tool {name} failed: {ex.Message}"); }
                 }
 
+                z31?.Observe(name, argObj, result, z31Before, _registry.LastPage);
                 toolWatch.Stop();
                 ToolCalls++;
                 if (!result.Ok) ToolErrors++;
@@ -627,7 +635,13 @@ For this one-shot operation, successful execution means the requested text was e
                     return new RunConclusion("partial", $"Stopped after {step} steps: the same action was repeated again and again without result. The work done so far is on the page.", null);
                 if (result.ImageJpegBase64 is { } img) images.Add(img);
 
-                if (name == "finish" && _registry.Conclusion is { } c) return c;
+                if (name == "finish" && _registry.Conclusion is { } c)
+                {
+                    var verdict = z31?.Classify(c) ?? c;
+                    if (z31 is not null)
+                        _log.Write("agent", "z31_ui_evidence", "Z31 UI evidence verdict", new { complete = z31.Complete, model = c.Status, final = verdict.Status, reason = verdict.FinishReason });
+                    return verdict;
+                }
                 // Etap 3.4: a blocked password reset ends the task at once with the B5 result (set by the code chokepoint in ToolRegistry).
                 if (_registry.Conclusion is { FinishReason: ResetGuard.FinishReason } blockedReset) return blockedReset;
             }
