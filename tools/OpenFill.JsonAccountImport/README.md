@@ -1,0 +1,5 @@
+# Local JSON account import (2026-11-28)
+Windows desktop tool for an explicitly selected OpenFill account JSON file. Run as the Windows user who runs OpenFill. The expected format is an array (or one object) with service, login and passwords fields. The tool has no network transfer or credential extraction functionality. Choose the file, review account rows, select one variant per account, then confirm. Existing records are skipped unless the replacement checkbox is enabled. The native OpenFill AccountRecordStore writes the records. The tool reports counts and does not create a plaintext log. The user must arrange local access to the already exported file separately.
+
+Build: dotnet publish tools/OpenFill.JsonAccountImport/OpenFill.JsonAccountImport.csproj -c Release -r win-x64 --self-contained false
+Self-test: OpenFill.JsonAccountImport.exe --self-test (synthetic parser fixture; no real store writes). Actual import requires local user confirmation.
