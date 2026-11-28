@@ -74,7 +74,7 @@ try
     var si = init["result"]?["serverInfo"];
     var ver = si?["version"]?.GetValue<string>();
     var build = si?["build"]?.GetValue<string>();
-    Check("a1", ver == "1.69", "serverInfo.version == 1.69", () => "version=" + ver);
+    Check("a1", ver == OpenFill.Core.BuildInfo.Version, "serverInfo.version matches compiled version " + OpenFill.Core.BuildInfo.Version, () => "version=" + ver);
     Check("a2", !string.IsNullOrWhiteSpace(build) && System.Text.RegularExpressions.Regex.IsMatch(build!, @"20\d\d"),
         "serverInfo.build present (compile date)", () => "build=" + build);
     Console.WriteLine("   serverInfo: " + Cut(si));
