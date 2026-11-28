@@ -53,7 +53,7 @@ public sealed class JevGate
     {
         try
         {
-            var scores = await _scorer.ScoreAsync(taskText, ct).ConfigureAwait(false);
+            var scores = await _scorer.ScoreAsync(OpenFill.Core.Agent.LunaTaskGuardProfile.ForJevReview(taskText), ct).ConfigureAwait(false);
             if (scores is null || scores.Count == 0 || scores.Values.Any(
                     v => !double.IsFinite(v) || v < 0 || v > 1))
                 return new("allow", null, null);

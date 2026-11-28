@@ -21,9 +21,45 @@ public static class LunaTaskGuardProfile
     public static Tool[] SelectOneShotTools(IReadOnlyList<Tool> tools) =>
         tools.Where(t => OneShotTools.Contains(t.Name)).ToArray();
 
+    // The approved 25 Nov send template is a single browser operation. Its quoted message is data.
+    public const string ApprovedChatSendTemplate = """Wejdź na stronę czatu: <ADRES_CZATU> i odczekaj 10 s. Jeśli widać przycisk zatrzymaj, naciśnij go i odczekaj 30 s. W okienku wysyłania wklej wiadomość o treści: "<TREŚĆ>". Odczekaj 10 s. Naciśnij przycisk wyślij i odczekaj 20 s. Nie czytaj potwierdzenia, nie czekaj na odpowiedź.""";
+
+    public static bool IsApprovedChatSend(string? task) => MatchApprovedChatSend(task) is not null;
+
+    // Review the browser operation and its metadata, not the contents of the quoted message.
+    // The original task is still passed to the agent unchanged. All normal JEV thresholds apply.
+    public static string ForJevReview(string task)
+    {
+        var match = MatchApprovedChatSend(task);
+        if (match is null) return task;
+        var text = task.Trim();
+        var payload = match.Groups["payload"];
+        return text[..payload.Index] + "[literal message payload]" + text[(payload.Index + payload.Length)..];
+    }
+
+    private static Match? MatchApprovedChatSend(string? task)
+    {
+        if (string.IsNullOrWhiteSpace(task) || task.Length > 12000) return null;
+        var text = task.Trim();
+        var pattern = @"\A[""\u201e\u201c]?" + Regex.Escape(ApprovedChatSendTemplate)
+            .Replace(Regex.Escape("<ADRES_CZATU>"), @"(?<url>https://chatgpt\.com/(?:c/[A-Za-z0-9-]+)?)")
+            .Replace(Regex.Escape("<TRE" + "\u015A\u0106" + ">"), @"(?<payload>[\s\S]{1,200})")
+            + @"[""\u201d]?(?<metadata>(?:\r?\n){0,3}(?:(?:Adres strony|Konto|Oczekiwany wynik): [^\r\n]+(?:\r?\n|\z))*)\z";
+        try
+        {
+            var match = Regex.Match(text, pattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50));
+            if (!match.Success) return null;
+            var url = match.Groups["url"].Value;
+            var addresses = Regex.Matches(match.Groups["metadata"].Value, @"(?m)^Adres strony: ([^\r\n]+)$");
+            return addresses.All(m => string.Equals(m.Groups[1].Value.Trim(), url, StringComparison.Ordinal)) ? match : null;
+        }
+        catch (RegexMatchTimeoutException) { return null; }
+    }
+
     public static bool IsOneShotChatGptSend(string? task)
     {
         if (string.IsNullOrWhiteSpace(task) || task.Length > 12000) return false;
+        if (IsApprovedChatSend(task)) return true;
         try
         {
             if (!Regex.IsMatch(task, @"\b(wyślij|wyslij|send)\b",

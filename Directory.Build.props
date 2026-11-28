@@ -2,8 +2,8 @@
 <Project>
   <!-- Code version: updated with every package release. The build time is appended automatically. -->
   <PropertyGroup>
-    <OpenFillVersion>1.71</OpenFillVersion>
-    <OpenFillVersionDate>2026-11-27T23:30</OpenFillVersionDate>
+    <OpenFillVersion>1.72</OpenFillVersion>
+    <OpenFillVersionDate>2026-11-28T13:51</OpenFillVersionDate>
     <OpenFillBuildUtc>$([System.DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"))</OpenFillBuildUtc>
     <Version>$(OpenFillVersion)</Version>
     <LangVersion>latest</LangVersion>
